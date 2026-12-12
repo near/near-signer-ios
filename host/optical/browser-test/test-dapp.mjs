@@ -49,6 +49,7 @@ console.log(
 );
 const implicit = exec.locator("#list .account").first();
 await implicit.click({ timeout: 5000 });
+await exec.click("#use");
 await page.waitForTimeout(2500);
 await shot(page, "dapp-signed-in");
 console.log("dapp log after sign-in:", (await page.textContent("#log")).trim().slice(0, 300));

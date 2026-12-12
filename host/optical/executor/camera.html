@@ -9,11 +9,11 @@
 <meta name="color-scheme" content="dark">
 <title>NEAR Signer: the phone's answer</title>
 <style>
-  :root { --bg: #1d1f20; --card: rgba(255, 255, 255, 0.05); --line: rgba(255, 255, 255, 0.15); --text: #fff; --muted: #ada5a4;
-          --accent: #00d4aa; --accent-ink: #06211a; --danger: #ff6b6b; --ease-out: cubic-bezier(0.2, 0.8, 0.2, 1); }
+  :root { --bg: #0d0d0d; --card: #1c1c1e; --line: rgba(84, 84, 88, 0.65); --text: #fff; --muted: rgba(235, 235, 245, 0.6);
+          --accent: #34c796; --accent-ink: #04150f; --danger: #ff453a; --ease-out: cubic-bezier(0.32, 0.72, 0, 1); }
   * { box-sizing: border-box; }
   html, body { height: 100%; }
-  body { margin: 0; background: var(--bg); color: var(--text); font: 15px/1.45 system-ui, -apple-system, "Segoe UI", sans-serif;
+  body { margin: 0; background: var(--bg); color: var(--text); font: 15px/1.45 -apple-system, BlinkMacSystemFont, system-ui, "Segoe UI", sans-serif;
          display: grid; place-items: center; -webkit-font-smoothing: antialiased; }
   main { width: min(100%, 520px); padding: 20px 20px 24px; }
   header { text-align: center; margin-bottom: 14px; }
@@ -49,7 +49,7 @@
   .badge { position: absolute; inset: 0; display: grid; place-items: center; pointer-events: none; opacity: 0; }
   .done .badge { opacity: 1; animation: pop 0.55s var(--ease-out); }
   .badge > * { grid-area: 1 / 1; }
-  .badge svg { width: 96px; height: 96px; filter: drop-shadow(0 8px 24px rgba(0, 212, 170, 0.45)); }
+  .badge svg { width: 96px; height: 96px; filter: drop-shadow(0 8px 24px rgba(52, 199, 150, 0.45)); }
   .badge .disc { fill: var(--accent); }
   .badge .check { fill: none; stroke: var(--accent-ink); stroke-width: 6; stroke-linecap: round; stroke-linejoin: round;
                   stroke-dasharray: 48; stroke-dashoffset: 48; }
@@ -67,7 +67,7 @@
 
   .status { display: block; margin: 14px auto 0; width: fit-content; max-width: 100%; padding: 7px 14px; border-radius: 999px;
             background: var(--card); color: var(--muted); font-size: 13.5px; text-align: center; }
-  .status.ok { background: rgba(0, 212, 170, 0.14); color: var(--accent); }
+  .status.ok { background: rgba(52, 199, 150, 0.14); color: var(--accent); }
   .status.bad { background: rgba(255, 107, 107, 0.14); color: var(--danger); }
   .actions { display: flex; gap: 8px; justify-content: center; flex-wrap: wrap; margin-top: 14px; }
   button { font: inherit; font-size: 14px; padding: 9px 16px; border-radius: 12px; border: 1px solid var(--line); background: var(--card);

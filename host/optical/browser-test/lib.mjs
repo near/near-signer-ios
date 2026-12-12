@@ -15,11 +15,12 @@ import { chromium } from "playwright-core";
 import { PNG } from "pngjs";
 import jsQR from "jsqr";
 import { spawn } from "node:child_process";
+import { fileURLToPath } from "node:url";
 import { Receiver, ResponseReceiver, parseResponse } from "../optical.mjs";
 
 const qrcode = (await import("../vendor/qrcode-generator.js")).default;
 
-export const SIM = new URL("../../../.build/debug/near-signer-sim", import.meta.url).pathname;
+export const SIM = fileURLToPath(new URL("../../../.build/debug/near-signer-sim", import.meta.url));
 export const TRANSFER_TX =
     "DQAAAGFsaWNlLnRlc3RuZXQAxXHjPi42wsco1hfqd6iOIyDIaX6si0Y638ASi5aCXL8HAAAAAAAAAAsAAABib2IudGVzdG5ldDlKvrNecHYJ3o9ztj1DvRo3b/5nk1yqaJN90pvATmc8AQAAAAMAAIBxZDO2KaM9AQAAAAAA";
 

@@ -121,10 +121,10 @@ async function connect(keyType) {
     await page.waitForTimeout(400);
     await confirmIfStill(frame);
     await frame.waitForSelector("#list", { timeout: 30000 });
-    const rows = await frame.$$eval("#list .account", (buttons) =>
-        buttons.map((button) => ({
-            id: button.dataset.account,
-            note: button.querySelector(".account-note")?.textContent ?? "",
+    const rows = await frame.$$eval("#list .account", (rows) =>
+        rows.map((row) => ({
+            id: row.dataset.account,
+            note: row.querySelector(".account-note")?.textContent ?? "",
         })),
     );
     return { frame, rows, answer };
@@ -133,6 +133,7 @@ async function connect(keyType) {
 async function chooseAccount(frame, rows, accountId) {
     if (rows.some((row) => row.id === accountId)) {
         await frame.click(`#list .account[data-account="${accountId}"]`);
+        await frame.click("#use");
     } else {
         // Not in FastNEAR's index right now: the manual way.
         if (!(await frame.$("details[open]"))) await frame.click("summary");

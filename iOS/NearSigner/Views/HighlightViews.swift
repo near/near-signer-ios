@@ -47,22 +47,26 @@ struct TokenIcon: View {
 struct TokenAmountText: View {
     let amount: TokenAmount
     var size: CGFloat = 34
+    /// Grows and shrinks with the text size setting, like the text around it.
+    @ScaledMetric(relativeTo: .largeTitle) private var scale: CGFloat = 1
+
+    private var scaledSize: CGFloat { size * scale }
 
     var body: some View {
         if amount.isKnown {
             HStack(alignment: .firstTextBaseline, spacing: 6) {
                 // Never truncated: long amounts wrap instead.
                 Text(amount.formatted)
-                    .font(.system(size: size, weight: .bold, design: .rounded))
+                    .font(.system(size: scaledSize, weight: .bold, design: .rounded))
                     .fixedSize(horizontal: false, vertical: true)
                 Text(amount.symbol)
-                    .font(.system(size: size * 0.55, weight: .semibold, design: .rounded))
+                    .font(.system(size: scaledSize * 0.55, weight: .semibold, design: .rounded))
                     .foregroundStyle(.secondary)
             }
         } else {
             VStack(spacing: 4) {
                 Text(amount.raw.description)
-                    .font(.system(size: size * 0.7, weight: .bold, design: .rounded))
+                    .font(.system(size: scaledSize * 0.7, weight: .bold, design: .rounded))
                     .fixedSize(horizontal: false, vertical: true)
                 DataText("units of \(amount.symbol)")
                     .font(.footnote)
@@ -98,21 +102,67 @@ private struct CardRow: View {
     let label: String
     let value: String
     var monospaced = false
-    /// Host-supplied text (a memo) is capped, so it can't push the rest out of view.
+    /// Host-supplied text (a memo) is capped, so it can't push the rest out of view. The rest is
+    /// under Details, and the row says so when the cap cuts it.
     var lineLimit: Int?
+    @State private var isCut = false
 
     var body: some View {
-        HStack(alignment: .firstTextBaseline) {
-            Text(label)
-                .foregroundStyle(.secondary)
-            Spacer(minLength: 12)
-            DataText(value)
-                .font(monospaced ? .callout.monospaced() : .callout.weight(.medium))
-                .multilineTextAlignment(.trailing)
-                .lineLimit(lineLimit)
-                .valueMenu(value, title: label)
+        VStack(alignment: .trailing, spacing: 4) {
+            HStack(alignment: .firstTextBaseline) {
+                Text(label)
+                    .foregroundStyle(.secondary)
+                Spacer(minLength: 12)
+                LimitedText(text: value, lineLimit: lineLimit, isCut: $isCut)
+                    .font(monospaced ? .callout.monospaced() : .callout.weight(.medium))
+                    .multilineTextAlignment(.trailing)
+                    .valueMenu(value, title: label)
+            }
+            if isCut {
+                Text("The full \(label.lowercased()) is under Details.")
+                    .font(.footnote)
+                    .foregroundStyle(.secondary)
+            }
         }
         .font(.callout)
+    }
+}
+
+/// Host text capped at `lineLimit` lines, which tells whether the cap cut it: the whole text is
+/// laid out hidden behind it, at the same width, and the two heights are compared. Measured
+/// rather than guessed, so it holds at every text size and screen width.
+private struct LimitedText: View {
+    let text: String
+    let lineLimit: Int?
+    @Binding var isCut: Bool
+    @State private var shownHeight: CGFloat = 0
+    @State private var fullHeight: CGFloat = 0
+
+    var body: some View {
+        DataText(text)
+            .lineLimit(lineLimit)
+            .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { height in
+                shownHeight = height
+                update()
+            }
+            .background(alignment: .topLeading) {
+                if lineLimit != nil {
+                    DataText(text)
+                        .fixedSize(horizontal: false, vertical: true)
+                        .hidden()
+                        .accessibilityHidden(true)
+                        .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { height in
+                            fullHeight = height
+                            update()
+                        }
+                }
+            }
+    }
+
+    private func update() {
+        // A point of slack for rounding.
+        let cut = lineLimit != nil && fullHeight > shownHeight + 1
+        if cut != isCut { isCut = cut }
     }
 }
 
@@ -122,28 +172,20 @@ private struct CardRow: View {
 private struct MessageBlock: View {
     let message: String
     private static let lineLimit = 12
-
-    /// Roughly how many lines it wraps to on a narrow iPhone (about 32 characters each). Erring
-    /// high only shows the note when nothing is cut.
-    private var isLong: Bool {
-        let lines = message.split(separator: "\n", omittingEmptySubsequences: false)
-            .reduce(0) { $0 + max(1, ($1.count + 31) / 32) }
-        return lines > MessageBlock.lineLimit
-    }
+    @State private var isCut = false
 
     var body: some View {
         VStack(alignment: .leading, spacing: 6) {
             Text("Message")
                 .font(.callout)
                 .foregroundStyle(.secondary)
-            DataText(message)
+            LimitedText(text: message, lineLimit: MessageBlock.lineLimit, isCut: $isCut)
                 .font(.footnote.monospaced())
-                .lineLimit(MessageBlock.lineLimit)
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .padding(10)
                 .background(Color(uiColor: .tertiarySystemFill), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
                 .valueMenu(message, title: "Message")
-            if isLong {
+            if isCut {
                 Text("The full message is under Details.")
                     .font(.footnote)
                     .foregroundStyle(.secondary)
@@ -235,7 +277,7 @@ struct TokenMoveCard: View {
             }
         }
         .frame(maxWidth: .infinity)
-        .card(padding: 20)
+        .card()
     }
 }
 
@@ -246,6 +288,7 @@ struct RecipientView: View {
     let accountId: String
     /// "Account 2" when the recipient is one of this phone's accounts.
     let ownName: String?
+    @State private var showsTechnicalName = false
 
     private static let palette: [Color] = [.blue, .purple, .pink, .orange, .teal, .indigo, .green, .red]
 
@@ -263,15 +306,19 @@ struct RecipientView: View {
         return String(accountId.prefix(1)).uppercased()
     }
 
+    /// What kind of account it is, in plain words.
     private var kind: String {
         switch NearFormat.accountKind(accountId) {
-        case "implicit account": return "Implicit account (named by a public key). Created by the transfer if it doesn't exist yet."
-        case "ETH-implicit account": return "Ethereum-style account on NEAR"
-        case "deterministic account": return "Contract account (deterministic)"
-        case "universal account": return "Universal account (named by the hash of its keys, such as a quantum-safe key). Created by the transfer if it doesn't exist yet."
+        case "implicit account": return "An address made from a key. If no account has it yet, this transfer creates one."
+        case "ETH-implicit account": return "An Ethereum-style address on NEAR"
+        case "deterministic account": return "A contract's own address"
+        case "universal account": return "An address made from its keys (such as a quantum-safe key). If no account has it yet, this transfer creates one."
         default: return "NEAR account"
         }
     }
+
+    /// The term NEAR's documentation uses for it ("implicit account"), one tap away.
+    private var technicalName: String? { NearFormat.accountKind(accountId) }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
@@ -294,6 +341,22 @@ struct RecipientView: View {
                         Label("Your account · \(ownName)", systemImage: "checkmark.seal.fill")
                             .font(.footnote.weight(.semibold))
                             .foregroundStyle(Color.green)
+                    } else if let technicalName {
+                        Button {
+                            withAnimation { showsTechnicalName.toggle() }
+                        } label: {
+                            Text(kind)
+                                .font(.footnote)
+                                .foregroundStyle(.secondary)
+                                .multilineTextAlignment(.leading)
+                                .fixedSize(horizontal: false, vertical: true)
+                        }
+                        .buttonStyle(.plain)
+                        if showsTechnicalName {
+                            Text("Technical name: \(technicalName)")
+                                .font(.footnote.monospaced())
+                                .foregroundStyle(.secondary)
+                        }
                     } else {
                         Text(kind)
                             .font(.footnote)
@@ -309,7 +372,7 @@ struct RecipientView: View {
         .background(Color(uiColor: .tertiarySystemFill), in: RoundedRectangle(cornerRadius: 14, style: .continuous))
         .accessibilityElement(children: .combine)
         .accessibilityLabel("\(label) \(accountId)")
-        .accessibilityValue(ownName.map { "Your account, \($0)" } ?? kind)
+        .accessibilityValue(ownName.map { "Your account, \($0)" } ?? technicalName.map { "\(kind) Technical name: \($0)." } ?? kind)
     }
 }
 
@@ -333,7 +396,7 @@ struct SwapCard: View {
             }
         }
         .frame(maxWidth: .infinity)
-        .card(padding: 20)
+        .card()
     }
 }
 
@@ -406,10 +469,7 @@ struct DAOCard: View {
                 ProposalDetails(sections: action.details)
                 // What the proposal does comes first; the free-text description is all in Details.
                 if !description.isEmpty {
-                    DataText(description)
-                        .font(.footnote)
-                        .foregroundStyle(.secondary)
-                        .lineLimit(4)
+                    ProposalDescription(text: description)
                 }
                 if let bond = action.bond {
                     CardRow(label: "Bond", value: bond)
@@ -427,7 +487,27 @@ struct DAOCard: View {
                 }
             }
         }
-        .card(padding: 20)
+        .card()
+    }
+}
+
+/// A proposal's free-text description, capped at four lines; the rest is under Details, and it
+/// says so when the cap cuts it.
+private struct ProposalDescription: View {
+    let text: String
+    @State private var isCut = false
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 4) {
+            LimitedText(text: text, lineLimit: 4, isCut: $isCut)
+                .font(.footnote)
+                .foregroundStyle(.secondary)
+            if isCut {
+                Text("The full description is under Details.")
+                    .font(.footnote)
+                    .foregroundStyle(.secondary)
+            }
+        }
     }
 }
 
@@ -440,22 +520,23 @@ private struct WebsiteClaim: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 6) {
-            HStack(alignment: .firstTextBaseline, spacing: 8) {
-                DataText(summary)
-                    .font(.callout.weight(.semibold))
+            DataText(summary)
+                .font(.callout.weight(.semibold))
+                .fixedSize(horizontal: false, vertical: true)
+            // Always in words, not only a mark: the summary reads like a fact.
+            Button {
+                withAnimation { explained.toggle() }
+            } label: {
+                Label("From the website. Not checked by this phone.", systemImage: "exclamationmark.triangle.fill")
+                    .font(.footnote.weight(.semibold))
+                    .foregroundStyle(Color.orange)
+                    .multilineTextAlignment(.leading)
                     .fixedSize(horizontal: false, vertical: true)
-                Spacer(minLength: 0)
-                Button {
-                    withAnimation { explained.toggle() }
-                } label: {
-                    Image(systemName: "exclamationmark.triangle.fill")
-                        .font(.footnote)
-                        .foregroundStyle(Color.orange)
-                }
-                .buttonStyle(.borderless)
-                .accessibilityLabel("Not verified")
-                .accessibilityHint("Explains where this description comes from")
+                    .frame(minHeight: 44, alignment: .leading)
+                    .contentShape(Rectangle())
             }
+            .buttonStyle(.borderless)
+            .accessibilityHint("Explains where this description comes from")
             if explained {
                 Text("This is how the website describes proposal #\(String(proposalId)). NEAR Signer can't check it offline.")
                     .font(.footnote)

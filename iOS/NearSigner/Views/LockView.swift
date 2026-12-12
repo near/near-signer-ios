@@ -42,8 +42,7 @@ struct LockView: View {
                             .font(.headline)
                             .frame(maxWidth: .infinity)
                     }
-                    .prominentActionStyle()
-                    .controlSize(.large)
+                    .mainActionButton()
                     .disabled(model.isUnlocking)
                     // The other way in, remembered for next time.
                     if hasBiometrics {

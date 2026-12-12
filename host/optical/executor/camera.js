@@ -175,7 +175,7 @@ async function startCamera(index = -1) {
                 turnDown("The answer didn't read correctly. Keep the phone up; it starts over.");
                 return;
             }
-            outline(hit.corners, "#00d4aa");
+            outline(hit.corners, "#34c796");
             if (outcome.kind === "progress") {
                 const progress = `Reading the answer: ${outcome.known} of ${outcome.total}`;
                 if (progress !== lastProgress) say(progress);

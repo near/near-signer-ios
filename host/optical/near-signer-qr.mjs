@@ -375,7 +375,7 @@ async function animate(request, sender, options) {
     const out = process.stdout;
     let sequence = 0;
     const instructions =
-        'Phone: open NEAR Signer, tap "Scan from computer", point it here. Type or paste its answer below.';
+        'Phone: open NEAR Signer, tap "Scan Code", point it here. Type or paste its answer below.';
     const first = renderTerminal(qrMatrix(sender.frame(0)), { invert });
     // Never more codes than there are pieces: a request that fits one code is one code, and it
     // stands still (every frame would carry the same piece).

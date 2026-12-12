@@ -31,6 +31,20 @@ extension View {
         }
     }
 
+    /// A screen's main full-width button: large, with headline text, the same on every screen.
+    func mainActionButton() -> some View {
+        prominentActionStyle()
+            .controlSize(.large)
+            .font(.headline)
+    }
+
+    /// The full-width button beside or under the main one: as large, but quieter.
+    func sideActionButton() -> some View {
+        secondaryActionStyle()
+            .controlSize(.large)
+            .font(.headline)
+    }
+
     /// An action beside the main one.
     @ViewBuilder
     func secondaryActionStyle() -> some View {
@@ -42,11 +56,14 @@ extension View {
     }
 
     /// Pins buttons to the bottom edge. On iOS 26 and later they float over the content, which
-    /// fades out beneath them like it does under the navigation bar; earlier, they sit on a bar.
+    /// ends at a hard edge beneath them; earlier, they sit on a bar.
     @ViewBuilder
     func bottomActionBar(@ViewBuilder _ content: () -> some View) -> some View {
         if #available(iOS 26, *) {
+            // A hard edge: text scrolled under the buttons is cut off cleanly instead of showing
+            // through the glass of a secondary button.
             safeAreaBar(edge: .bottom) { content() }
+                .scrollEdgeEffectStyle(.hard, for: .bottom)
         } else {
             safeAreaInset(edge: .bottom) { content().background(.bar) }
         }
@@ -63,7 +80,8 @@ extension View {
     }
 }
 
-/// Turns a request down: the Approve button's style in red, with white text.
+/// Turns a request down: a secondary button with red text, so Approve stays the only prominent
+/// action on the screen.
 struct RejectButton: View {
     let action: () -> Void
 
@@ -71,7 +89,7 @@ struct RejectButton: View {
         Button(action: action) {
             Text("Reject").frame(maxWidth: .infinity)
         }
-        .prominentActionStyle()
+        .secondaryActionStyle()
         .tint(.red)
     }
 }
@@ -94,6 +112,7 @@ struct ExpandableCard<Content: View>: View {
     let title: String
     @ViewBuilder let content: Content
     @State private var expanded = false
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     init(title: String, @ViewBuilder content: () -> Content) {
         self.title = title
@@ -103,7 +122,7 @@ struct ExpandableCard<Content: View>: View {
     var body: some View {
         VStack(spacing: 12) {
             Button {
-                withAnimation { expanded.toggle() }
+                withSignerAnimation(reduceMotion) { expanded.toggle() }
             } label: {
                 HStack {
                     Text(title)
@@ -113,11 +132,14 @@ struct ExpandableCard<Content: View>: View {
                         .font(.footnote.weight(.semibold))
                         .foregroundStyle(.secondary)
                         .rotationEffect(.degrees(expanded ? 90 : 0))
+                        .accessibilityHidden(true)
                 }
                 .card()
                 .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
+            .accessibilityValue(expanded ? "Expanded" : "Collapsed")
+            .accessibilityHint(expanded ? "Hides the details" : "Shows the details")
             if expanded {
                 content
             }
@@ -181,9 +203,17 @@ struct DisplayFieldView: View {
                     .font(.title3.weight(.semibold))
                     .valueMenu(field.value, title: field.label)
             case .warning:
-                DataText(field.value)
-                    .font(.body.weight(.bold))
-                    .foregroundStyle(.red)
+                // A red mark, not red text: red text on a card is hard to read.
+                Label {
+                    DataText(field.value)
+                        .fixedSize(horizontal: false, vertical: true)
+                } icon: {
+                    Image(systemName: "exclamationmark.triangle.fill")
+                        .foregroundStyle(.red)
+                }
+                .font(.body.weight(.bold))
+                .accessibilityElement(children: .ignore)
+                .accessibilityLabel("Warning: \(field.value)")
             case .code:
                 // Scrolls both ways: nothing in a long value is out of reach.
                 ScrollView([.horizontal, .vertical]) {
@@ -200,6 +230,8 @@ struct DisplayFieldView: View {
     }
 }
 
+/// A warning on an orange card. The text keeps the primary color, so it reads well in light and
+/// dark mode; the orange is in the mark and the card. VoiceOver says "Warning" first.
 struct WarningCard: View {
     let text: String
 
@@ -208,12 +240,15 @@ struct WarningCard: View {
             DataText(text).fixedSize(horizontal: false, vertical: true)
         } icon: {
             Image(systemName: "exclamationmark.triangle.fill")
+                .foregroundStyle(Color.orange)
         }
         .font(.callout.weight(.medium))
-        .foregroundStyle(Color.orange)
+        .foregroundStyle(.primary)
         .padding(14)
         .frame(maxWidth: .infinity, alignment: .leading)
         .background(Color.orange.opacity(0.14), in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel("Warning: \(text)")
     }
 }
 
@@ -292,6 +327,7 @@ struct RequestBadges: View {
     let network: String?
     let isRelayed: Bool
     @State private var explained = false
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     private var explanation: String {
         let text = RequestDisplay.relayedExplanation
@@ -307,14 +343,17 @@ struct RequestBadges: View {
                     }
                     if isRelayed {
                         Button {
-                            withAnimation { explained.toggle() }
+                            withSignerAnimation(reduceMotion) { explained.toggle() }
                         } label: {
-                            Image(systemName: DisplaySymbol.relay.systemImage)
+                            Label("Relayed", systemImage: DisplaySymbol.relay.systemImage)
                                 .font(.caption.weight(.semibold))
                                 .padding(.horizontal, 10)
                                 .padding(.vertical, 4)
                                 .foregroundStyle(Color.secondary)
                                 .background(Color.secondary.opacity(0.15), in: Capsule())
+                                // The capsule stays small; the area that takes the tap is 44 points.
+                                .frame(minWidth: 44, minHeight: 44)
+                                .contentShape(Rectangle())
                         }
                         .buttonStyle(.plain)
                         .accessibilityLabel("Relayed")
@@ -406,10 +445,19 @@ struct AccountAvatar: View {
         return String(account.name.prefix(1)).uppercased()
     }
 
+    /// A quantum-safe account and a classic one share their numbers (both trees start at 1), so
+    /// the quantum-safe one gets its own shape and a shifted color: "1" and "1" never look alike.
+    private var isQuantumSafe: Bool { account?.keyType == .mlDsa65 }
+
     private var color: Color {
         guard let account else { return .gray }
-        let seed = Int(account.index ?? UInt32(account.publicKey.first ?? 0))
+        let seed = Int(account.index ?? UInt32(account.publicKey.first ?? 0)) + (isQuantumSafe ? 4 : 0)
         return AccountAvatar.palette[seed % AccountAvatar.palette.count]
+    }
+
+    private var shape: AnyShape {
+        isQuantumSafe ? AnyShape(RoundedRectangle(cornerRadius: size * 0.28, style: .continuous))
+            : AnyShape(Circle())
     }
 
     var body: some View {
@@ -417,7 +465,7 @@ struct AccountAvatar: View {
             .font(.system(size: size * (text.count > 2 ? 0.32 : 0.42), weight: .bold, design: .rounded))
             .foregroundStyle(.white)
             .frame(width: size, height: size)
-            .background(color.gradient, in: Circle())
+            .background(color.gradient, in: shape)
             .accessibilityHidden(true)
     }
 }
@@ -437,22 +485,37 @@ struct DataText: View {
     }
 }
 
+/// Puts `value` on the pasteboard and says so to VoiceOver. The caller plays the haptic.
+@MainActor
+func copyToPasteboard(_ value: String) {
+    UIPasteboard.general.string = value
+    AccessibilityNotification.Announcement("Copied").post()
+}
+
 struct CopyButton: View {
     let value: String
     var label = "Copy"
     @State private var copied = false
+    /// Counts copies, so each one plays the haptic, even while "Copied" is still shown.
+    @State private var copies = 0
+    @State private var reset: Task<Void, Never>?
 
     var body: some View {
         Button {
-            UIPasteboard.general.string = value
+            copyToPasteboard(value)
             copied = true
-            Task {
+            copies += 1
+            // Another tap starts the wait again, so "Copied" doesn't vanish early.
+            reset?.cancel()
+            reset = Task {
                 try? await Task.sleep(for: .seconds(1.5))
+                guard !Task.isCancelled else { return }
                 copied = false
             }
         } label: {
             Label(copied ? "Copied" : label, systemImage: copied ? "checkmark" : "doc.on.doc")
         }
+        .sensoryFeedback(.success, trigger: copies)
     }
 }
 
@@ -467,11 +530,15 @@ struct ValueMenu: ViewModifier {
     let title: String
     @State private var showsQRCode = false
     @State private var showsFullScreen = false
+    @State private var copies = 0
 
     func body(content: Content) -> some View {
         content
             .contextMenu {
-                Button("Copy", systemImage: "doc.on.doc") { UIPasteboard.general.string = value() }
+                Button("Copy", systemImage: "doc.on.doc") {
+                    copyToPasteboard(value())
+                    copies += 1
+                }
                 if isLong {
                     Button("Show Full Screen", systemImage: "arrow.up.left.and.arrow.down.right") { showsFullScreen = true }
                 }
@@ -483,6 +550,7 @@ struct ValueMenu: ViewModifier {
                         .disabled(true)
                 }
             }
+            .sensoryFeedback(.success, trigger: copies)
             .sheet(isPresented: $showsQRCode) {
                 QRCodeSheet(title: title, value: value())
             }
@@ -608,19 +676,32 @@ struct QRCodeSheet: View {
     }
 }
 
-/// QR code on a white tile, so it scans in dark mode too.
+/// QR code on a white tile, so it scans in dark mode too. It fills the largest square that fits.
+/// Every module is a whole number of pixels, so none comes out wider than its neighbors, and the
+/// white margin around the code is at least four modules wide, as cameras expect.
 struct QRCodeView: View {
     let value: String
+    @Environment(\.displayScale) private var displayScale
 
     var body: some View {
-        if let image = QRCode.image(for: value) {
-            Image(uiImage: image)
-                .interpolation(.none)
-                .resizable()
-                .scaledToFit()
-                .padding(12)
-                .background(Color.white, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
-                .accessibilityLabel("QR code")
+        if let code = QRCode.render(value) {
+            GeometryReader { geometry in
+                let layout = QRCode.layout(modules: code.modules,
+                                           side: min(geometry.size.width, geometry.size.height),
+                                           displayScale: displayScale)
+                let side = layout.module * CGFloat(code.modules)
+                Image(uiImage: code.image)
+                    .interpolation(.none)
+                    .resizable()
+                    .frame(width: side, height: side)
+                    .padding(layout.margin)
+                    .background(Color.white, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+                    .frame(width: geometry.size.width, height: geometry.size.height)
+            }
+            .aspectRatio(1, contentMode: .fit)
+            .accessibilityElement(children: .ignore)
+            .accessibilityLabel("QR code")
+            .accessibilityAddTraits(.isImage)
         } else {
             Label("Too long for a QR code. Copy it instead.", systemImage: "qrcode")
                 .font(.footnote)
@@ -649,25 +730,56 @@ enum QRCode {
 
     static func fits(_ string: String) -> Bool { string.utf8.count <= capacity }
 
-    static func image(for string: String) -> UIImage? {
+    /// The white margin a camera needs around the code, in modules.
+    static let quietZone = 4
+
+    /// The tile's own margin, in points, so its rounded corners never touch the code.
+    static let minimumMargin: CGFloat = 12
+
+    /// A code as an image with one pixel per module, and how many modules wide it is (with the
+    /// generator's own thin border).
+    struct Rendered {
+        let image: UIImage
+        let modules: Int
+    }
+
+    /// One for every code: making a context is slow, and an animated code draws eight a second.
+    private static let context = CIContext()
+
+    static func render(_ string: String) -> Rendered? {
         let filter = CIFilter.qrCodeGenerator()
         filter.message = Data(string.utf8)
         filter.correctionLevel = "M"
-        guard let output = filter.outputImage?.transformed(by: CGAffineTransform(scaleX: 10, y: 10)),
-              let cgImage = CIContext().createCGImage(output, from: output.extent) else { return nil }
-        return UIImage(cgImage: cgImage)
+        guard let output = filter.outputImage,
+              let cgImage = context.createCGImage(output, from: output.extent) else { return nil }
+        return Rendered(image: UIImage(cgImage: cgImage), modules: cgImage.width)
+    }
+
+    /// The size of a module in points (whole pixels) and the margin around the code, for a code
+    /// `modules` wide on a tile at most `side` points wide.
+    static func layout(modules: Int, side: CGFloat, displayScale: CGFloat) -> (module: CGFloat, margin: CGFloat) {
+        let scale = max(1, displayScale)
+        let count = CGFloat(max(1, modules))
+        var pixels = (side * scale / (count + CGFloat(2 * quietZone))).rounded(.down)
+        // Small modules: four of them make less than the tile's margin, so the margin decides.
+        if pixels * CGFloat(quietZone) < minimumMargin * scale {
+            pixels = ((side - 2 * minimumMargin) * scale / count).rounded(.down)
+        }
+        let module = max(1, pixels) / scale
+        return (module, max(module * CGFloat(quietZone), minimumMargin))
     }
 }
 
-/// Number in a circle, for step-by-step instructions.
+/// Number in a circle, for step-by-step instructions. The circle grows with the text size.
 struct StepNumber: View {
     let number: Int
+    @ScaledMetric(relativeTo: .subheadline) private var size: CGFloat = 28
 
     var body: some View {
         Text(String(number))
             .font(.subheadline.weight(.bold))
             .foregroundStyle(.white)
-            .frame(width: 28, height: 28)
+            .frame(width: size, height: size)
             .background(Color.accentColor, in: Circle())
             .accessibilityHidden(true)
     }

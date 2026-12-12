@@ -48,6 +48,7 @@ await typeAnswer(f, answer);
 await page.waitForTimeout(3000);
 await modalShot("choose-account");
 await f.click("#list .account:last-child");
+await f.click("#use");
 await page.waitForTimeout(2000);
 
 await page.click("#send");

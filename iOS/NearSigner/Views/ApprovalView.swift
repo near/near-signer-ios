@@ -10,6 +10,11 @@ struct ApprovalView: View {
     /// way cannot approve it. The moment restarts whenever the app comes back to the foreground: a
     /// request can arrive while Control Center or a system alert hides the app.
     @State private var armed = false
+    @State private var shown = false
+    /// Goes true as the wait starts, so the light can sweep across Approve during it.
+    @State private var arming = false
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
 
     private var target: (wallet: Wallet?, account: Account?) { model.target(of: request) }
 
@@ -63,11 +68,22 @@ struct ApprovalView: View {
             .navigationBarTitleDisplayMode(.inline)
             .bottomActionBar { buttons }
         }
+        // The request closes by itself; someone who can't see the countdown hears it once.
+        .task(id: request.id) {
+            guard let deadline = model.pendingDeadline else { return }
+            let wait = deadline.timeIntervalSinceNow - 30
+            guard wait > 0 else { return }
+            try? await Task.sleep(for: .seconds(wait))
+            guard !Task.isCancelled, model.pendingRequest?.id == request.id else { return }
+            AccessibilityNotification.Announcement("This request closes in 30 seconds.").post()
+        }
     }
 
     private var header: some View {
         VStack(spacing: 12) {
             SymbolBadge(symbol: request.display.symbol, size: 64)
+                .scaleEffect(shown || reduceMotion ? 1 : 0.6)
+                .opacity(shown ? 1 : 0)
             DataText(headline)
                 .font(.title2.bold())
                 .multilineTextAlignment(.center)
@@ -76,6 +92,7 @@ struct ApprovalView: View {
         }
         .frame(maxWidth: .infinity)
         .padding(.top, 8)
+        .onAppear { withSignerAnimation(reduceMotion) { shown = true } }
     }
 
     private var accountCard: some View {
@@ -118,35 +135,69 @@ struct ApprovalView: View {
         .card()
     }
 
-    private var buttons: some View {
-        HStack(spacing: 12) {
-            RejectButton { model.resolve(request.id, approved: false) }
-                .controlSize(.large)
+    /// At the largest text sizes the buttons stack, Approve on top, so their labels fit.
+    private var stacksButtons: Bool { dynamicTypeSize.isAccessibilitySize }
 
-            Button {
-                model.resolve(request.id, approved: true)
-            } label: {
-                // The Face ID symbol only when Face ID (or the passcode) follows.
-                Group {
-                    if request.needsUnlock {
-                        Label(approveTitle, systemImage: SecureKeyVault.biometrySymbol)
-                    } else {
-                        Text(approveTitle)
-                    }
-                }
-                .frame(maxWidth: .infinity)
+    private var buttons: some View {
+        // No spacing of its own: the countdown is empty until the last minute.
+        VStack(spacing: 0) {
+            if let deadline = model.pendingDeadline {
+                ClosingCountdown(deadline: deadline)
             }
-            .prominentActionStyle()
-            .controlSize(.large)
-            .disabled(!armed)
+            let layout = stacksButtons ? AnyLayout(VStackLayout(spacing: 12)) : AnyLayout(HStackLayout(spacing: 12))
+            layout {
+                if !stacksButtons {
+                    rejectButton
+                }
+                approveButton
+                if stacksButtons {
+                    rejectButton
+                }
+            }
         }
         .padding()
         .task(id: model.isSceneActive) { [active = model.isSceneActive] in
             armed = false
+            arming = false
             guard active else { return }
+            withAnimation(.linear(duration: 1)) { arming = true }
             try? await Task.sleep(for: .seconds(1))
-            if !Task.isCancelled { armed = true }
+            if !Task.isCancelled { withAnimation(.easeOut(duration: 0.2)) { armed = true } }
         }
+    }
+
+    private var rejectButton: some View {
+        RejectButton { model.resolve(request.id, approved: false) }
+            .controlSize(.large)
+            .font(.headline)
+    }
+
+    private var approveButton: some View {
+        Button {
+            model.resolve(request.id, approved: true)
+        } label: {
+            // The Face ID symbol only when Face ID (or the passcode) follows.
+            Group {
+                if request.needsUnlock {
+                    Label(approveTitle, systemImage: SecureKeyVault.biometrySymbol)
+                } else {
+                    Text(approveTitle)
+                }
+            }
+            .frame(maxWidth: .infinity)
+        }
+        .mainActionButton()
+        .disabled(!armed)
+        // While Approve waits, a light sweeps across it, so the wait reads as on purpose.
+        .overlay {
+            Capsule()
+                .fill(Color.accentColor.opacity(0.35))
+                .scaleEffect(x: arming ? 1 : 0.001, anchor: .leading)
+                .opacity(armed || reduceMotion ? 0 : 1)
+                .allowsHitTesting(false)
+        }
+        .clipShape(Capsule())
+        .sensoryFeedback(.impact(weight: .light), trigger: armed) { _, now in now }
     }
 
     private var approveTitle: String { request.kind == .publicKey ? "Share" : "Approve" }
@@ -161,9 +212,27 @@ struct ApprovalView: View {
     private var navigationTitle: String {
         switch request.kind {
         case .transaction: return "Review transaction"
-        case .delegateAction: return "Review meta-transaction"
+        // The relay badge under the title says who sends it.
+        case .delegateAction: return "Review transaction"
         case .message: return "Review message"
         case .publicKey: return "Account request"
+        }
+    }
+}
+
+/// "Closes in 0:45" in the last minute before the request is rejected by itself.
+private struct ClosingCountdown: View {
+    let deadline: Date
+
+    var body: some View {
+        TimelineView(.periodic(from: .now, by: 1)) { context in
+            let remaining = Int(deadline.timeIntervalSince(context.date).rounded(.up))
+            if remaining > 0, remaining < 60 {
+                Text("Closes in 0:\(remaining < 10 ? "0" : "")\(remaining)")
+                    .font(.footnote.weight(.semibold).monospacedDigit())
+                    .foregroundStyle(remaining <= 30 ? Color.orange : Color.secondary)
+                    .padding(.bottom, 10)
+            }
         }
     }
 }

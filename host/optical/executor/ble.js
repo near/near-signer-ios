@@ -20,9 +20,10 @@
 // NEP-649), on get public key and on every chunk of a signing request. Without it the commands
 // are a Ledger's, byte for byte.
 //
-// What main.js uses: bleAvailable(), bleConnect({ onStatus }) for a link, bleRequest(link,
-// { kind, path, keyType, payload, onProgress }) for the answer bytes, link.disconnect(), and
-// BleStatusError (the phone's verdict, with the status word) to tell it from a link that failed.
+// What main.js uses: bleAvailable(), bleConnect({ onStatus, device }) for a link, bleRequest(link,
+// { kind, path, keyType, payload, onProgress }) for the answer bytes, link.connected() and
+// link.disconnect(), and BleStatusError (the phone's verdict, with the status word) to tell it
+// from a link that failed.
 
 /* exported bleAvailable, bleConnect, bleRequest, BleStatusError */
 
@@ -147,16 +148,20 @@ function chooserError(error) {
 /// Connects to the phone: the browser's device chooser (Web Bluetooth shows it only from a click),
 /// the GATT server, the Nano X service's characteristics, notifications, and the MTU probe.
 /// Resolves with a link: `exchange(apdu)` sends one APDU and resolves with the whole answer
-/// (data and status word), `disconnect()` ends it, `name` and `mtu` say what was found. `onStatus`
-/// hears what is happening, in words for the screen. Rejects with the reason in words when the
-/// chooser was cancelled, the device is not a NEAR Signer, or the phone does not answer.
-async function bleConnect({ onStatus = () => {} } = {}) {
+/// (data and status word), `disconnect()` ends it, `connected()` says whether it is still up,
+/// `name`, `mtu` and `device` say what was found. `device` (a link's, from before) skips the
+/// chooser. `onStatus` hears what is happening, in words for the screen. Rejects with the reason
+/// in words when the chooser was cancelled, the device is not a NEAR Signer, or the phone does
+/// not answer.
+async function bleConnect({ onStatus = () => {}, device = null } = {}) {
     if (!bleAvailable()) throw new Error("This browser has no Web Bluetooth. Use the camera instead.");
-    let device;
-    try {
-        device = await navigator.bluetooth.requestDevice({ filters: [{ services: [BLE_SERVICE] }] });
-    } catch (error) {
-        throw new Error(chooserError(error), { cause: error });
+    // A phone chosen before (a link that dropped) connects again without the chooser.
+    if (!device) {
+        try {
+            device = await navigator.bluetooth.requestDevice({ filters: [{ services: [BLE_SERVICE] }] });
+        } catch (error) {
+            throw new Error(chooserError(error), { cause: error });
+        }
     }
     const name = device.name || "the phone";
     onStatus(`Connecting to ${name}…`);
@@ -236,7 +241,8 @@ async function bleConnect({ onStatus = () => {} } = {}) {
                 if (message) return message;
             }
         };
-        return { device, name, mtu, exchange, disconnect };
+        const connected = () => !gone && device.gatt.connected;
+        return { device, name, mtu, exchange, disconnect, connected };
     } catch (error) {
         disconnect();
         throw error;

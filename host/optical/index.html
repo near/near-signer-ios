@@ -204,7 +204,7 @@ $("start").addEventListener("click", async () => {
         draw();
         // One code stands still: every frame would carry the same piece.
         if (codes > 1) session.timer = setInterval(draw, Math.round(1000 / Number($("fps").value)));
-        $("hint").textContent = "On the phone: open NEAR Signer, tap \"Scan from computer\" and point the camera at this code.";
+        $("hint").textContent = "On the phone: open NEAR Signer, tap \"Scan Code\" and point the camera at this code.";
         $("start").disabled = true;
         $("stop").disabled = false;
         $("result").textContent = "";

@@ -59,6 +59,7 @@ await page.waitForTimeout(4000);
 console.log("manual account error:", (await f.textContent("#error").catch(() => "(no error element)")).trim());
 await shot(page, "edge-manual-account");
 await f.click("#list .account:last-child");
+await f.click("#use");
 await page.waitForTimeout(2000);
 console.log("signed in as:", (await page.textContent("#log")).trim().split("\n")[0]);
 

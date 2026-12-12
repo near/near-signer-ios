@@ -179,7 +179,7 @@ final class QuantumKeyTests: XCTestCase {
         XCTAssertEqual(enclave.singleKeyType, .mlDsa65)
         XCTAssertFalse(enclave.canAddAccounts)
         XCTAssertFalse(enclave.canHaveQuantumSafeAccounts)
-        XCTAssertEqual(list.nextDefaultName(for: .secureEnclave), "Secure Enclave key 1")
+        XCTAssertEqual(list.nextDefaultName(for: .secureEnclave), "Phone-only key 1")
     }
 
     func testSigningThroughTheServiceWithAQuantumSafeAccount() async throws {

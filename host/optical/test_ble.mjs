@@ -20,12 +20,14 @@ import assert from "node:assert/strict";
 import { execFileSync, spawn } from "node:child_process";
 import fs from "node:fs";
 import vm from "node:vm";
+import { fileURLToPath } from "node:url";
 import { after, before, test } from "node:test";
 import { pathBytes, statusMessage } from "./optical.mjs";
 import { NEP413_PREFIX, base58Decode, buildTransaction, concat, nep413Payload, publicKeyString } from "./borsh.mjs";
 import { makeFakeBluetooth } from "../compat/fake-bluetooth.mjs";
 
-const SIM = process.env.NEAR_SIGNER_SIM ?? new URL("../../.build/debug/near-signer-sim", import.meta.url).pathname;
+const SIM =
+    process.env.NEAR_SIGNER_SIM ?? fileURLToPath(new URL("../../.build/debug/near-signer-sim", import.meta.url));
 const PORT = Number(process.env.NEAR_SIGNER_SIM_PORT ?? 9996);
 const CLASSIC_PATH = "44'/397'/0'/0'/1'";
 // The BIP-39 test phrase's key at the classic path, and a transfer it signs (Fixtures.swift).

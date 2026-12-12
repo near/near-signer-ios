@@ -61,10 +61,10 @@ struct RootView: View {
             Button("Delete keys", role: .destructive) { Task { if await !model.deleteEarlierWallets() { earlierDeferred = false } } }
             Button("Decide later", role: .cancel) {}
         } message: {
-            Text("NEAR Signer found \(model.earlierWallets.count) wallet key(s) left on this iPhone by an earlier installation. Restore them, or delete them for good?")
+            Text("NEAR Signer found ^[\(model.earlierWallets.count) wallet key](inflect: true) left on this iPhone by an earlier installation. Restore them, or delete them for good?")
         }
         // Strict Face ID from an earlier version: the app enforces it until the keys are updated.
-        .alert("Update Strict Face ID", isPresented: Binding(
+        .alert("Update \(SecureKeyVault.strictName)", isPresented: Binding(
             get: { model.strictUpgradePending && model.hasKey && !strictUpgradeDeferred && !model.isLocked
                 && (model.earlierWallets.isEmpty || earlierDeferred)
             },
@@ -73,7 +73,7 @@ struct RootView: View {
             Button("Continue") { Task { await model.setStrictBiometrics(true) } }
             Button("Later", role: .cancel) {}
         } message: {
-            Text("Strict Face ID is now enforced by the Secure Enclave itself. Confirm with Face ID to update your wallets' keys. Until then, NEAR Signer keeps accepting only Face ID.")
+            Text("\(SecureKeyVault.strictName) is now enforced by this iPhone's security chip itself. Confirm with \(SecureKeyVault.strictBiometryName) to update your wallets' keys. Until then, NEAR Signer keeps accepting only \(SecureKeyVault.strictBiometryName).")
         }
         .onAppear {
             model.loadIfPossible()
@@ -109,7 +109,7 @@ struct MainTabView: View {
     var body: some View {
         TabView {
             HomeView(model: model)
-                .tabItem { Label("Accounts", systemImage: "person.crop.circle") }
+                .tabItem { Label("Home", systemImage: "house") }
             HistoryView(model: model)
                 .tabItem { Label("History", systemImage: "clock") }
             SettingsView(model: model)

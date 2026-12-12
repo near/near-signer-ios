@@ -197,18 +197,19 @@ check(pageProgress, "the camera page never counted the frames");
 await closed;
 console.log("camera page closed");
 await frame.waitForSelector("#list", { timeout: 30000 });
-const rows = await frame.$$eval("#list .account", (buttons) =>
-    buttons.map((button) => ({
-        id: button.dataset.account,
-        note: button.querySelector(".account-note")?.textContent ?? "",
+const rows = await frame.$$eval("#list .account", (rows) =>
+    rows.map((row) => ({
+        id: row.dataset.account,
+        note: row.querySelector(".account-note")?.textContent ?? "",
     })),
 );
 console.log("account list:", rows);
 const own = rows.find((row) => /Quantum-safe/.test(row.note));
 check(own && own.id === zeroU, "the list does not offer the key's universal account");
-console.log("key shown:", (await frame.textContent(".subtitle")).replace(/\s+/g, " ").trim());
+console.log("key shown:", (await frame.textContent('[title^="ml-dsa-65:"]')).replace(/\s+/g, " ").trim());
 await shot(page, "loop-dapp-accounts");
 await frame.click(`#list .account[data-account="${zeroU}"]`);
+await frame.click("#use");
 await page.waitForFunction((id) => document.getElementById("log").textContent.includes(`Signed in as ${id}`), zeroU, {
     timeout: 20000,
 });

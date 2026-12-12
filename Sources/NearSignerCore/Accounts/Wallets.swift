@@ -107,7 +107,7 @@ public struct WalletList: Codable, Equatable, Sendable {
         switch kind {
         case .recoveryPhrase: base = "Wallet"
         case .privateKey: base = "Imported key"
-        case .secureEnclave: base = "Secure Enclave key"
+        case .secureEnclave: base = "Phone-only key"
         }
         let names = Set(wallets.map(\.name))
         var index = wallets.filter { $0.kind == kind }.count + 1

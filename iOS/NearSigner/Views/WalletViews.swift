@@ -1,7 +1,7 @@
 import NearSignerCore
 import SwiftUI
 
-/// Lists the wallets (recovery phrases, imported keys, Secure Enclave keys). Tapping one makes it
+/// Lists the wallets (recovery phrases, imported keys, phone-only keys). Tapping one makes it
 /// the wallet computers connect to.
 struct WalletsView: View {
     let model: AppModel
@@ -38,13 +38,15 @@ struct WalletsView: View {
                                 Image(systemName: "ellipsis.circle")
                                     .font(.title3)
                                     .foregroundStyle(.secondary)
+                                    .frame(minWidth: 44, minHeight: 44)
+                                    .contentShape(Rectangle())
                             }
                             .buttonStyle(.borderless)
                             .accessibilityLabel("Options for \(wallet.name)")
                         }
                     }
                 } footer: {
-                    Text("Computers connect to the selected wallet. Each recovery phrase, private key or Secure Enclave key is a separate wallet.")
+                    Text("Computers connect to the selected wallet. Each recovery phrase, private key or phone-only key is a separate wallet.")
                 }
 
                 Section {
@@ -84,10 +86,20 @@ struct WalletsView: View {
                 }
                 Button("Cancel", role: .cancel) {}
             } message: {
-                Text(removing?.kind == .privateKey
-                    ? "The private key is deleted from this phone. Without a copy of it, the funds are lost forever: nobody can recover them."
-                    : "Its key is deleted from this phone. Without the recovery phrase, the funds are lost forever: nobody can recover them.")
+                Text(removing.map { Self.removalWarning(for: $0) } ?? "")
             }
+        }
+    }
+
+    /// What removing a wallet destroys, true to its kind: a phone-only key has no copy anywhere.
+    private static func removalWarning(for wallet: Wallet) -> String {
+        switch wallet.kind {
+        case .recoveryPhrase:
+            return "Its key is deleted from this phone. Without the recovery phrase, the funds are lost forever: nobody can recover them."
+        case .privateKey:
+            return "The private key is deleted from this phone. Without a copy of it, the funds are lost forever: nobody can recover them."
+        case .secureEnclave:
+            return "This key exists only on this phone and can't be backed up. Removing it destroys it for good: any account that only this key controls, and its funds, are lost forever."
         }
     }
 }
@@ -101,7 +113,7 @@ struct WalletRow: View {
         switch wallet.kind {
         case .recoveryPhrase: return "Recovery phrase · \(accounts)"
         case .privateKey: return wallet.singleKeyType == .mlDsa65 ? "Quantum-safe private key" : "Private key"
-        case .secureEnclave: return "Secure Enclave · no recovery phrase"
+        case .secureEnclave: return "Phone-only key · can't be backed up"
         }
     }
 
@@ -120,6 +132,7 @@ struct WalletRow: View {
                 .foregroundStyle(Color.accentColor)
                 .frame(width: 40, height: 40)
                 .background(Color.accentColor.opacity(0.14), in: Circle())
+                .accessibilityHidden(true)
             // Inside a button's label text centers by default; a wrapped subtitle must stay left.
             VStack(alignment: .leading, spacing: 2) {
                 Text(wallet.name)
@@ -159,27 +172,27 @@ struct AddWalletView: View {
                 } label: {
                     Label("Restore with a recovery phrase", systemImage: "list.bullet.rectangle.portrait")
                 }
-                NavigationLink {
-                    ImportKeyView(model: model, onFinished: onFinished)
-                } label: {
-                    Label("Import a private key", systemImage: "key")
-                }
             } footer: {
                 Text("Each wallet has its own accounts (a new wallet's recovery phrase gives a classic and a quantum-safe account). You can switch between wallets at any time.")
             }
             Section {
                 NavigationLink {
+                    ImportKeyView(model: model, onFinished: onFinished)
+                } label: {
+                    Label("Import a private key", systemImage: "key")
+                }
+                NavigationLink {
                     QuantumWalletView(model: model, onFinished: onFinished)
                 } label: {
-                    Label("Secure Enclave key, no recovery phrase", systemImage: "lock.shield")
+                    Label("Phone-only key", systemImage: "lock.shield")
                 }
                 .disabled(!SecureKeyVault.supportsQuantumSafeKeys)
             } header: {
                 Text("Advanced")
             } footer: {
                 Text(SecureKeyVault.supportsQuantumSafeKeys
-                    ? "A quantum-safe key the Secure Enclave makes and keeps: it never leaves the chip, and there is no phrase to back it up."
-                    : "A quantum-safe key the Secure Enclave makes and keeps. Needs iOS 26 or newer.")
+                    ? "A private key from another wallet or tool. Or a phone-only key: a quantum-safe key the phone's security chip makes and keeps, which can't be backed up."
+                    : "A private key from another wallet or tool. Or a phone-only key: a quantum-safe key the phone's security chip makes and keeps, which can't be backed up. Phone-only keys need iOS 26 or newer.")
             }
         }
         .navigationTitle("Add wallet")

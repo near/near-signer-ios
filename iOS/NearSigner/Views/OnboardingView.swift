@@ -7,6 +7,8 @@ struct OnboardingView: View {
     let model: AppModel
     /// Re-evaluates the passcode check when the user comes back from the Settings app.
     @Environment(\.scenePhase) private var scenePhase
+    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
+    @Environment(\.verticalSizeClass) private var verticalSizeClass
 
     enum Route: Hashable {
         case create
@@ -20,6 +22,12 @@ struct OnboardingView: View {
         #else
         return scenePhase == .active && !SecureKeyVault.deviceHasPasscode
         #endif
+    }
+
+    /// At accessibility text sizes and in landscape, pinned buttons would cover most of the
+    /// screen, so they scroll with the rest instead.
+    private var actionsScroll: Bool {
+        dynamicTypeSize.isAccessibilitySize || verticalSizeClass == .compact
     }
 
     var body: some View {
@@ -42,16 +50,8 @@ struct OnboardingView: View {
                                    text: "Sealed by the Secure Enclave and unlocked only with Face ID or your passcode.")
                         FeatureRow(symbol: "eye.fill", title: "See what you sign",
                                    text: "Every request is shown in plain words before you approve it.")
-                        FeatureRow(symbol: "antenna.radiowaves.left.and.right", title: "Works like a Ledger",
-                                   text: "Connects over Bluetooth to NEAR apps and tools that support Ledger, or through QR codes with no radio at all.")
-                    }
-
-                    if needsPasscode {
-                        Label("Set a passcode for this iPhone first, in the Settings app. NEAR Signer keeps keys only on passcode-protected devices.",
-                              systemImage: "exclamationmark.triangle.fill")
-                            .font(.callout)
-                            .foregroundStyle(Color.orange)
-                            .card()
+                        FeatureRow(symbol: "qrcode.viewfinder", title: "Connects with QR codes",
+                                   text: "Scan the code on your computer, then show it the answer, with no radio at all. Apps that only offer a Ledger can use Bluetooth.")
                     }
 
                     if !SecureKeyVault.usesSecureEnclave {
@@ -60,39 +60,20 @@ struct OnboardingView: View {
                             .foregroundStyle(.secondary)
                             .multilineTextAlignment(.center)
                     }
+
+                    if actionsScroll {
+                        actions
+                    }
                 }
                 .padding(.horizontal, 24)
                 .padding(.bottom, 24)
             }
             .bottomActionBar {
-                VStack(spacing: 12) {
-                    NavigationLink(value: Route.create) {
-                        Text("Create a new wallet")
-                            .font(.headline)
-                            .frame(maxWidth: .infinity)
-                    }
-                    .prominentActionStyle()
-                    .controlSize(.large)
-
-                    NavigationLink(value: Route.restore) {
-                        Text("Restore with a recovery phrase")
-                            .frame(maxWidth: .infinity)
-                    }
-                    .secondaryActionStyle()
-                    .controlSize(.large)
-
-                    NavigationLink("Import a private key", value: Route.importKey)
-                        .font(.footnote)
-                    if !SecureKeyVault.supportsQuantumSafeKeys {
-                        Text("Quantum-safe accounts need iOS 26 or newer. Everything else works on this iPhone.")
-                            .font(.caption2)
-                            .foregroundStyle(.secondary)
-                            .multilineTextAlignment(.center)
-                    }
+                if !actionsScroll {
+                    actions
+                        .padding(.horizontal, 24)
+                        .padding(.vertical, 12)
                 }
-                .disabled(needsPasscode)
-                .padding(.horizontal, 24)
-                .padding(.vertical, 12)
             }
             .navigationDestination(for: Route.self) { route in
                 switch route {
@@ -100,6 +81,49 @@ struct OnboardingView: View {
                 case .restore: RestoreWalletView(model: model)
                 case .importKey: ImportKeyView(model: model)
                 }
+            }
+        }
+    }
+
+    /// The ways in, with the reason they are unavailable right above them when they are.
+    private var actions: some View {
+        VStack(spacing: 12) {
+            if needsPasscode {
+                Label("Set a passcode for this iPhone first, in the Settings app. NEAR Signer keeps keys only on passcode-protected devices.",
+                      systemImage: "exclamationmark.triangle.fill")
+                    .font(.footnote)
+                    .foregroundStyle(Color.orange)
+                    .card(padding: 12)
+            }
+
+            NavigationLink(value: Route.create) {
+                Text("Create a new wallet")
+                    .font(.headline)
+                    .frame(maxWidth: .infinity)
+            }
+            .mainActionButton()
+            .disabled(needsPasscode)
+
+            NavigationLink(value: Route.restore) {
+                Text("Restore with a recovery phrase")
+                    .frame(maxWidth: .infinity)
+            }
+            .sideActionButton()
+            .disabled(needsPasscode)
+
+            NavigationLink(value: Route.importKey) {
+                Text("Import a private key")
+                    .frame(minHeight: 44)
+                    .contentShape(Rectangle())
+            }
+            .font(.footnote)
+            .disabled(needsPasscode)
+
+            if !SecureKeyVault.supportsQuantumSafeKeys {
+                Text("Quantum-safe accounts need iOS 26 or newer. Everything else works on this iPhone.")
+                    .font(.caption2)
+                    .foregroundStyle(.secondary)
+                    .multilineTextAlignment(.center)
             }
         }
     }
@@ -114,6 +138,7 @@ struct NoRecoveryWarning: View {
             Image(systemName: "exclamationmark.octagon.fill")
                 .font(.title2)
                 .foregroundStyle(Color.red)
+                .accessibilityHidden(true)
             VStack(alignment: .leading, spacing: 4) {
                 Text("Lose the words, lose the wallet")
                     .font(.headline)
@@ -144,6 +169,7 @@ private struct FeatureRow: View {
                 .font(.title2)
                 .foregroundStyle(.tint)
                 .frame(width: 36)
+                .accessibilityHidden(true)
             VStack(alignment: .leading, spacing: 3) {
                 Text(title)
                     .font(.headline)
@@ -153,6 +179,7 @@ private struct FeatureRow: View {
                     .fixedSize(horizontal: false, vertical: true)
             }
         }
+        .accessibilityElement(children: .combine)
     }
 }
 
@@ -176,8 +203,8 @@ struct CreateWalletView: View {
     /// Called after the wallet was added (closes the Add wallet sheet).
     var onFinished: () -> Void = {}
 
-    enum Step {
-        case intro
+    enum Step: Int {
+        case intro = 1
         case reveal
         case verify
     }
@@ -188,13 +215,20 @@ struct CreateWalletView: View {
         var id: Int { position }
     }
 
+    @Environment(\.dismiss) private var dismiss
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
     @State private var step: Step = .intro
     @State private var words: [String] = []
     @State private var questions: [Question] = []
     @State private var answers: [Int: String] = [:]
     @State private var wroteDown = false
     @State private var understandsLoss = false
+    @State private var confirmLeave = false
+    @State private var screenshotTaken = false
     @StateObject private var capture = ScreenCaptureMonitor()
+    /// The word numbers' column grows with the text size, so "24" always fits.
+    @ScaledMetric(relativeTo: .caption) private var numberWidth: CGFloat = 22
 
     private var allAnswered: Bool {
         !questions.isEmpty && questions.allSatisfy { answers[$0.position] != nil }
@@ -203,6 +237,13 @@ struct CreateWalletView: View {
     private var quizPassed: Bool {
         guard words.count == 24, !questions.isEmpty else { return false }
         return questions.allSatisfy { answers[$0.position] == words[$0.position] }
+    }
+
+    /// One column at accessibility text sizes, so no word is ever split across two lines.
+    private var wordColumns: [GridItem] {
+        dynamicTypeSize.isAccessibilitySize
+            ? [GridItem(.flexible())]
+            : [GridItem(.flexible()), GridItem(.flexible())]
     }
 
     var body: some View {
@@ -215,8 +256,45 @@ struct CreateWalletView: View {
         }
         .navigationTitle("New wallet")
         .navigationBarTitleDisplayMode(.inline)
+        // Past the intro the words are on screen or on paper. Leaving goes through Cancel, which
+        // asks first; the back button, its swipe and the sheet's swipe down can't drop them.
+        .navigationBarBackButtonHidden(step != .intro)
+        .interactiveDismissDisabled(step != .intro)
+        .toolbar {
+            ToolbarItem(placement: .principal) {
+                VStack(spacing: 0) {
+                    Text("New wallet")
+                        .font(.headline)
+                    Text("Step \(step.rawValue) of 3")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                }
+                .accessibilityElement(children: .combine)
+            }
+            if step != .intro {
+                ToolbarItem(placement: .cancellationAction) {
+                    Button("Cancel") { confirmLeave = true }
+                }
+            }
+        }
+        .confirmationDialog("Stop creating this wallet?", isPresented: $confirmLeave, titleVisibility: .visible) {
+            Button("Discard the words", role: .destructive) { discard() }
+            Button("Keep going", role: .cancel) {}
+        } message: {
+            Text("These 24 words won't be used. If you wrote them down, cross them out: a new wallet gets new words.")
+        }
+        // The words are generated once per visit to this screen; going between its steps keeps them.
         .onAppear {
             if words.isEmpty { generate() }
+        }
+        .onReceive(NotificationCenter.default.publisher(for: UIApplication.userDidTakeScreenshotNotification)) { _ in
+            if step == .reveal, !capture.isCaptured { screenshotTaken = true }
+        }
+        .alert("Delete that screenshot", isPresented: $screenshotTaken) {
+            Button("Make new words") { remake() }
+            Button("I deleted it", role: .cancel) {}
+        } message: {
+            Text("Anyone who sees it can take your funds. In Photos, delete the screenshot, then delete it again from Recently Deleted. If iCloud Photos is on, it may already be copied: new words are safer, and nothing has been saved yet.")
         }
     }
 
@@ -229,6 +307,7 @@ struct CreateWalletView: View {
                     .foregroundStyle(.tint)
                     .frame(maxWidth: .infinity)
                     .padding(.top, 24)
+                    .accessibilityHidden(true)
                 Text("Write down your recovery phrase")
                     .font(.title.bold())
                     .frame(maxWidth: .infinity)
@@ -248,7 +327,7 @@ struct CreateWalletView: View {
             .padding(24)
         }
         .bottomActionBar {
-            bottomButton("Show my recovery phrase", enabled: !words.isEmpty) { step = .reveal }
+            bottomButton("Show my recovery phrase", enabled: !words.isEmpty) { go(to: .reveal) }
         }
     }
 
@@ -264,36 +343,43 @@ struct CreateWalletView: View {
                         .foregroundStyle(Color.red)
                         .card()
                 } else {
-                    LazyVGrid(columns: [GridItem(.flexible()), GridItem(.flexible())], spacing: 10) {
+                    LazyVGrid(columns: wordColumns, spacing: 10) {
                         ForEach(Array(words.enumerated()), id: \.offset) { index, word in
                             HStack(spacing: 8) {
                                 Text("\(index + 1)")
                                     .font(.caption.monospacedDigit())
                                     .foregroundStyle(.secondary)
-                                    .frame(width: 22, alignment: .trailing)
+                                    .frame(width: numberWidth, alignment: .trailing)
+                                // Never wrapped or cut: a word written down wrong loses the wallet.
                                 Text(word)
                                     .font(.body.monospaced())
+                                    .lineLimit(1)
+                                    .minimumScaleFactor(0.7)
                                 Spacer(minLength: 0)
                             }
                             .padding(.vertical, 8)
                             .padding(.horizontal, 10)
                             .background(Color(uiColor: .secondarySystemGroupedBackground),
                                         in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+                            .accessibilityElement(children: .combine)
                         }
                     }
                 }
-                Toggle("I wrote down all 24 words in order", isOn: $wroteDown)
-                    .font(.subheadline)
-                Toggle("I understand: if I lose these words, my funds are lost forever and nobody can recover them", isOn: $understandsLoss)
-                    .font(.subheadline)
+                VStack(alignment: .leading, spacing: 12) {
+                    Toggle("I wrote down all 24 words in order", isOn: $wroteDown)
+                    Toggle("I understand: if I lose these words, my funds are lost forever and nobody can recover them", isOn: $understandsLoss)
+                }
+                .font(.subheadline)
+                .toggleStyle(CheckboxToggleStyle())
             }
             .padding(24)
         }
         .background(Color(uiColor: .systemGroupedBackground))
         .bottomActionBar {
-            bottomButton("Continue", enabled: wroteDown && understandsLoss) {
+            bottomButton("Continue", enabled: wroteDown && understandsLoss,
+                         hint: "Tick both boxes under the words to continue.") {
                 answers = [:]
-                step = .verify
+                go(to: .verify)
             }
         }
     }
@@ -311,7 +397,10 @@ struct CreateWalletView: View {
             }
         }
         .bottomActionBar {
-            bottomButton("Create wallet", enabled: quizPassed && !capture.isCaptured) { create() }
+            bottomButton("Create wallet", enabled: quizPassed && !capture.isCaptured,
+                         hint: capture.isCaptured ? nil : "Pick the right word for each number to continue.") {
+                create()
+            }
         }
     }
 
@@ -327,12 +416,18 @@ struct CreateWalletView: View {
                 VStack(alignment: .leading, spacing: 10) {
                     Text("Word #\(question.position + 1)")
                         .font(.headline)
-                    LazyVGrid(columns: [GridItem(.flexible()), GridItem(.flexible())], spacing: 10) {
+                    LazyVGrid(columns: wordColumns, spacing: 10) {
                         ForEach(question.options, id: \.self) { option in
                             WordChoice(word: option, selected: answers[question.position] == option) {
                                 answers[question.position] = option
                             }
                         }
+                    }
+                    // Says which word is off once all are answered; the right one stays unsaid.
+                    if allAnswered, answers[question.position] != words[question.position] {
+                        Label("Word #\(question.position + 1) doesn't match your paper.", systemImage: "xmark.circle.fill")
+                            .foregroundStyle(Color.red)
+                            .font(.subheadline)
                     }
                 }
             }
@@ -341,23 +436,40 @@ struct CreateWalletView: View {
                     .foregroundStyle(Color.red)
                     .font(.subheadline)
             }
-            Button("Show the words again") { step = .reveal }
+            Button("Show the words again") { go(to: .reveal) }
                 .font(.subheadline)
+                .frame(minHeight: 44)
         }
         .padding(24)
     }
 
-    private func bottomButton(_ title: String, enabled: Bool, action: @escaping () -> Void) -> some View {
-        Button(action: action) {
-            Text(title)
-                .font(.headline)
-                .frame(maxWidth: .infinity)
+    /// The step's main button. While it's off, `hint` says what turns it on, so a greyed-out button
+    /// never leaves anyone guessing (the boxes it waits for may be scrolled out of sight).
+    private func bottomButton(_ title: String, enabled: Bool, hint: String? = nil,
+                              action: @escaping () -> Void) -> some View {
+        VStack(spacing: 8) {
+            if let hint, !enabled {
+                Text(hint)
+                    .font(.footnote)
+                    .foregroundStyle(.secondary)
+                    .multilineTextAlignment(.center)
+                    .frame(maxWidth: .infinity)
+            }
+            Button(action: action) {
+                Text(title)
+                    .font(.headline)
+                    .frame(maxWidth: .infinity)
+            }
+            .mainActionButton()
+            .disabled(!enabled)
+            .accessibilityHint(enabled ? "" : hint ?? "")
         }
-        .prominentActionStyle()
-        .controlSize(.large)
-        .disabled(!enabled)
         .padding(.horizontal, 24)
         .padding(.vertical, 12)
+    }
+
+    private func go(to next: Step) {
+        withSignerAnimation(reduceMotion) { step = next }
     }
 
     private func generate() {
@@ -376,6 +488,21 @@ struct CreateWalletView: View {
         answers = [:]
     }
 
+    /// New words after a screenshot of the old ones: they have to be written down again.
+    private func remake() {
+        generate()
+        wroteDown = false
+        understandsLoss = false
+    }
+
+    /// Leaves without a wallet. The words are dropped here, not kept for a later visit.
+    private func discard() {
+        words = []
+        questions = []
+        answers = [:]
+        dismiss()
+    }
+
     private func create() {
         do {
             // Keep the words if storing failed (for example, no device passcode).
@@ -386,7 +513,7 @@ struct CreateWalletView: View {
                 onFinished()
             }
         } catch {
-            model.errorMessage = String(describing: error)
+            model.errorMessage = entryErrorMessage(error)
         }
     }
 }
@@ -400,6 +527,8 @@ private struct WordChoice: View {
         Button(action: action) {
             Text(word)
                 .font(.body.monospaced())
+                .lineLimit(1)
+                .minimumScaleFactor(0.7)
                 .frame(maxWidth: .infinity)
                 .padding(.vertical, 12)
                 .foregroundStyle(selected ? Color.white : Color.primary)
@@ -408,6 +537,37 @@ private struct WordChoice: View {
         }
         .buttonStyle(.plain)
         .accessibilityAddTraits(selected ? .isSelected : [])
+    }
+}
+
+/// The error from reading a recovery phrase or a private key, in words for the person entering it.
+private func entryErrorMessage(_ error: Error) -> String {
+    switch error {
+    case let error as BIP39Error:
+        switch error {
+        case .invalidWordCount:
+            return "A recovery phrase has 12, 15, 18, 21 or 24 words. Check that none is missing."
+        case let .unknownWord(word):
+            return "\"\(word)\" isn't a recovery phrase word. Check the spelling."
+        default:
+            return "These words don't form a valid phrase. Check the order and spelling."
+        }
+    case let error as KeyError:
+        switch error {
+        // The core names the 4032-byte form "expanded" in its reason.
+        case let .invalidSecretKey(reason) where reason.contains("expanded"):
+            return "This is the long form of a quantum-safe key. NEAR Signer needs its short form, the 32-byte seed."
+        case .invalidSecretKey:
+            return SecureKeyVault.supportsQuantumSafeKeys
+                ? "That isn't a private key NEAR Signer can use. Copy the whole key, with ed25519: or ml-dsa-65: at the start, from your wallet's export."
+                : "That isn't a private key NEAR Signer can use. Copy the whole key, with ed25519: at the start, from your wallet's export."
+        case .mlDsaUnavailable:
+            return "Quantum-safe keys need iOS 26 or newer."
+        default:
+            return error.description
+        }
+    default:
+        return String(describing: error)
     }
 }
 
@@ -495,7 +655,7 @@ struct RestoreWalletView: View {
                 onFinished()
             }
         } catch {
-            model.errorMessage = String(describing: error)
+            model.errorMessage = entryErrorMessage(error)
         }
     }
 }
@@ -508,6 +668,12 @@ struct ImportKeyView: View {
     @State private var secret = ""
     @State private var pasted = PastedSecret()
     @StateObject private var capture = ScreenCaptureMonitor()
+
+    /// Whether the text starts like a key this phone can read. The rest is checked on import.
+    private var hasKeyPrefix: Bool {
+        let trimmed = secret.trimmingCharacters(in: .whitespacesAndNewlines)
+        return trimmed.hasPrefix("ed25519:") || (SecureKeyVault.supportsQuantumSafeKeys && trimmed.hasPrefix("ml-dsa-65:"))
+    }
 
     var body: some View {
         Form {
@@ -537,7 +703,14 @@ struct ImportKeyView: View {
                         .font(.headline)
                         .frame(maxWidth: .infinity)
                 }
-                .disabled(secret.isEmpty)
+                .disabled(!hasKeyPrefix)
+            } footer: {
+                if !secret.isEmpty, !hasKeyPrefix {
+                    Label(SecureKeyVault.supportsQuantumSafeKeys
+                        ? "A private key starts with ed25519: or ml-dsa-65:. Copy the whole key."
+                        : "A private key starts with ed25519:. Copy the whole key.",
+                        systemImage: "info.circle")
+                }
             }
         }
         .navigationTitle("Import private key")
@@ -554,7 +727,7 @@ struct ImportKeyView: View {
                 onFinished()
             }
         } catch {
-            model.errorMessage = String(describing: error)
+            model.errorMessage = entryErrorMessage(error)
         }
     }
 }

@@ -37,29 +37,47 @@ The app is built for people who are not developers:
 - **Readable requests.** Common operations get a summary card with token icons: NEAR transfers,
   token transfers (NEP-141), wrapping NEAR, Sputnik DAO proposals and votes, and NEAR Intents (deposits,
   withdrawals, swaps and other signed intents). Every field stays available below the card.
-- **Connect walkthrough.** After the first wallet is added, a short walkthrough explains that
-  NEAR Signer works as a Ledger: on a NEAR website, choose Ledger in the wallet list, then pick
-  NEAR Signer in the browser's Bluetooth list; and the way without Bluetooth: scan the codes the
-  computer shows, then show the answer code back. How to connect can show it again.
-- **Plain language first.** The home screen shows the connection as one icon and one sentence,
-  with a button for the next step (turn on Bluetooth, allow access, how to connect). Derivation
+- **Connect walkthrough.** After the first wallet is added, a four-page walkthrough shows the
+  camera way: choose NEAR Signer on a NEAR website, scan its code, check and approve, then turn the
+  phone to the computer's camera. A link on the last page, "Only got a Ledger option?", explains
+  Ledger Mode for apps that offer only a Ledger. How to connect (on the home screen and in
+  Settings) lists the same steps and can show the walkthrough again.
+- **Camera first, Ledger Mode for the rest.** The home screen's title is the wallet's name, and
+  tapping it ("Wallet 1 ⌄") switches wallets. Under it, while the security checklist is unfinished,
+  one row says how many steps are left ("Finish securing your wallet · 2 steps left"). Then
+  "Connect your computer" with one Scan Code button, the last request (open it for its details),
+  and the accounts, each marked Classic or Quantum-safe. Bluetooth is Ledger Mode, off until
+  turned on in How to connect or Settings › Connection; only while it's on does the home screen
+  show it, as one icon and one sentence with a button for the next step (allow access, how to
+  connect) and Turn Off Ledger Mode. If camera access is off, Scan Code opens on a full screen
+  that says so and has one Open Settings button.
+- **Plain language first.** Derivation
   paths, hashes and protocol details sit behind "Advanced" and "Technical details".
 - **Values leave by QR code.** Touch and hold any value (account ids, hashes, signatures,
   arguments, the raw request) to copy it or show it as a QR code for another device's camera;
   the phone is meant to stay offline, so there are no copy buttons on their own. Values longer
   than a QR code holds (2 331 bytes) can only be copied, and the menu says so. Long values
   scroll where they're shown and also open full screen, where part of them can be selected.
-- **Requests by camera, too.** For people who keep Bluetooth off, "Scan from computer" on the home
-  screen reads a request from QR codes shown by the computer (a web page, a near-connect wallet,
+- **Requests by camera.** "Scan Code" on the home screen reads a request from QR codes shown by
+  the computer (a web page, a near-connect wallet,
   or a terminal), and after the usual approval the phone shows one QR code with the signature for
   the computer's camera (live on a computer, a photo taken in place on a phone or tablet), or to
-  type.
+  type. The phone and the computer count the same three steps (scan, approve, show the answer).
+  The viewfinder closes in and turns green once a request is arriving, with its percentage; the
+  answer pops in; a declined request says so calmly and still shows a code, so the computer's
+  window closes instead of waiting. The answer screen ("Show the Computer") puts the code first,
+  turns the brightness up and keeps the screen awake. Approve fills with light during the second
+  it ignores taps; Reject is the quieter button. A request not answered within four minutes is
+  rejected by itself: the last minute counts down on screen ("Closes in 0:45"). Under Reduce
+  Motion, these change without moving.
 - **Light and dark mode.** The app follows the system setting by default. Settings › Appearance
   can force light or dark.
 - **App lock.** Like a banking app, NEAR Signer opens on a lock screen and asks for Face ID by
   itself (with the passcode as fallback). "Use Passcode" opens it with the passcode alone, without
   scanning a face, and the lock screen remembers that choice. It locks again whenever you leave
   it. Settings › Security › Lock app turns it off.
+- **Settings in order of importance.** Wallets, the security checklist and Advanced come first,
+  then Security, Connection (Ledger Mode, How to connect), Appearance, and the delete buttons last.
 
 ## Can an iPhone do this? (Apple platform constraints)
 
@@ -183,7 +201,7 @@ For people who would rather not turn Bluetooth on, a request can also reach the 
 camera, and the answer goes back as one QR code (a short loop of them for a quantum-safe key). The
 computer shows the request as a sequence of
 QR codes (a loop of plain, black-and-white codes, so a terminal can show them too, with block
-characters); the phone scans them with "Scan from computer", shows the request as usual, and after
+characters); the phone scans them with "Scan Code", shows the request as usual, and after
 approval shows a single QR code with the signature, which the computer reads with its camera, or
 the user types. The camera only takes pictures in, so nothing on the phone can be reached from the
 computer; everything in the codes (the request, the signature) is public data anyway.
@@ -354,13 +372,19 @@ it on a Mac through Universal Clipboard).
   restore them from their recovery phrases. Strict Face ID turned on in an earlier version stays
   enforced by the app until the user confirms the one-time key update it offers. A quantum-safe
   wallet keeps the setting it was created with: its enclave key cannot be made again without
-  becoming another key, so the switch leaves it alone.
+  becoming another key, so the switch leaves it alone. Turning Strict Face ID on asks first,
+  saying that a changed Face ID makes the wallets unusable until they are restored from their
+  recovery phrases.
 - **Recovery phrase generation.** 256 bits from the system's cryptographically secure generator
   (`SecRandomCopyBytes`, whose status is checked), never a seeded or time-based PRNG. Output only a
   broken generator produces (all one byte value, or the same bytes twice in a row) stops the
   setup. The new phrase is decoded again and must give back the same entropy. Tests check the
   Trezor BIP-39 vectors, which were also recomputed independently in Python. Before moving on from
   the words, the user has to confirm they understand that losing them loses the wallet for good.
+  The three steps (read the warning, write the words, pick three of them back) are numbered "Step
+  N of 3"; while a step's button is off, a line above it says what turns it on. The words are made
+  once per attempt; Cancel asks before throwing them away, and a screenshot of them offers to make
+  new ones.
 - **Typing secrets.** Third-party keyboards are disabled app-wide, recovery-phrase and key inputs
   are hidden while the screen is recorded or mirrored, and a pasted secret is cleared from the
   pasteboard after import, or when the screen is left. Clearing doesn't read the pasteboard, so
@@ -401,8 +425,8 @@ it on a Mac through Universal Clipboard).
 
 ## Wallets and accounts
 
-- **Wallets.** Each recovery phrase, imported private key or Secure Enclave key is a wallet with
-  its own accounts. The wallet button on the home screen switches between them and adds new ones.
+- **Wallets.** Each recovery phrase, imported private key or phone-only key is a wallet with
+  its own accounts. The wallet name at the top of the home screen switches between them; Manage Wallets adds new ones.
   The same secret cannot be added twice.
 - **Quantum-safe accounts.** A recovery phrase gives two accounts at once: **Account 1**
   (ed25519) and **Quantum-safe account 1** (ML-DSA-65), both at `m/44'/397'/0'/0'/1'`, in the two
@@ -421,12 +445,14 @@ it on a Mac through Universal Clipboard).
   strength (NEP-649), which the screen says; the app generates 24 words. NEP-649's short default
   path, `m/44'/397'/0'`, has 3 levels, which the Ledger protocol can't address (as for ed25519):
   import that key's seed instead.
-- **Secure Enclave key** (Add wallet › Advanced; iOS 26): an ML-DSA-65 key the Secure Enclave
+- **Phone-only key** (Add wallet › Advanced; iOS 26): an ML-DSA-65 key the Secure Enclave
   makes and keeps, for people who want a key that never exists outside the chip. It can't have a
   recovery phrase: the Secure Enclave generates its keys itself and imports none, so a key derived
   from a phrase can only be held the way the phrase's other keys are (wrapped by an enclave key,
   unlocked for one signature). A wallet of its own, a single quantum-safe account that answers
-  every ML-DSA-65 path; lost with the phone.
+  every ML-DSA-65 path; lost with the phone, which the app says before creating or removing one.
+  Quantum-safe accounts show their number on a rounded square, classic ones on a circle, so
+  Account 1 and Quantum-safe account 1 don't look alike.
 - **Which wallet answers.** A computer asking for a public key gets the **active** wallet's.
   Signing requests name the key that must sign, so they go to the wallet that owns that key,
   whichever is active. A dapp connected earlier to another wallet keeps working, and the approval
@@ -441,14 +467,14 @@ it on a Mac through Universal Clipboard).
 - An imported private key is a single account and answers every path. `ed25519:…` (32 or 64
   bytes) is the usual form; `ml-dsa-65:…` with a 32-byte seed imports a quantum-safe key that
   signs in software (CryptoKit, iOS 26), wrapped and unlocked like an ed25519 secret, not held by
-  the Secure Enclave as a Secure Enclave key is.
+  the Secure Enclave as a phone-only key is.
 - To use Account N from near-cli-rs, pass `--seed-phrase-hd-path "44'/397'/0'/0'/N'"`.
-- **Named accounts.** "NEAR account name" on the account screen sets the named account the key
+- **Named accounts.** "NEAR name" on the account screen sets the named account the key
   controls. Names seen in approved requests are offered as suggestions to confirm with one tap:
   named accounts that signed with the key, and accounts created with it (CreateAccount + AddKey
   on a subaccount of the signer, or `create_account` on the `near` / `testnet` registrar). They
   are never applied automatically, because an app can send a request in any account's name and
-  the offline phone cannot check it.
+  the offline phone cannot check it. "Nickname" is the label kept on this phone ("Account 1").
 
 ## Readable requests
 
@@ -488,8 +514,8 @@ that get full access, tokens that can't be taken at face value. How a request wo
 submits a meta-transaction, a DAO calls a contract when a proposal passes) is not a warning, and
 the 1 yoctoNEAR confirmation deposit many contracts require reads "1 yoctoNEAR", in normal-size
 text. Titles shorten implicit account ids (`5bb0a9…8123ca`); the card shows them in full. A
-meta-transaction reads like any other request; a relay icon next to the network marks it, and
-tapping the icon explains that an app sends it and pays the network fee.
+meta-transaction reads like any other request; a "Relayed" badge next to the network marks it,
+and tapping it explains that an app sends it and pays the network fee.
 
 Large requests arrive slowly over Bluetooth (a 1 MB deployment is thousands of APDUs). Once a
 request passes 8 KB, a "Receiving a request" card shows the bytes received, speed, time left and
@@ -527,7 +553,9 @@ entry contains:
 
 The details screen decodes the payload again and shows exactly what was on screen at approval
 time, in the same order and with the same cards. It also shows a QR code of the explorer link, to open on another device. Public-key exports
-appear only for the first export of a path and for rejections.
+appear only for the first export of a path and for rejections. Each row of the list shows the
+title on its own line, with the outcome, account and time under it. Settings › Delete all
+history asks first.
 
 ## Testing
 
@@ -603,15 +631,12 @@ ESLint and `npm run build` the bundle (the package has dev dependencies only), a
 `host/optical/browser-test/` drives the page, the test dapp and the executor in a headless
 Chromium with Playwright, reading the codes back from the canvas, letting `near-signer-sim`
 answer as the phone and returning its answer typed, through the camera page (a fake camera stream)
-and as a photo through the file chooser; it needs a browser, so it isn't in CI (how to run it is in
+and as a photo through the file chooser, and over Bluetooth through a fake `navigator.bluetooth`
+that relays to `near-signer-sim --ble-packets` (`test-dapp-ble.mjs`); it needs a browser, so it isn't in CI (how to run it is in
 its `lib.mjs`). `test-answer-loop.mjs` reads a quantum-safe key's loop of answer codes through
-the demo page's camera and the executor's camera page; `test-dapp-ble.mjs` drives the executor's
-Bluetooth screens with a fake `navigator.bluetooth` bridged to the simulator; `test-dapp-pq.mjs`
+the demo page's camera and the executor's camera page; `test-dapp-pq.mjs`
 takes the simulator's quantum-safe account through the dapp on testnet (its universal account,
-the first deposit from `thi3.testnet`, the activation and a transfer). Outside a browser,
-`node host/optical/test_ble.mjs` tests the executor's Bluetooth transport against
-`near-signer-sim --ble-packets` through `host/compat/fake-bluetooth.mjs`, which the compat
-harness shares. `host/rust/near-signer-qr/` is the third implementation, a Rust crate for near-cli-rs and
+the first deposit from `thi3.testnet`, the activation and a transfer). `host/rust/near-signer-qr/` is the third implementation, a Rust crate for near-cli-rs and
 other Rust tools, with a `near-signer-qr` binary that takes the same commands and options
 (`cargo run --manifest-path host/rust/near-signer-qr/Cargo.toml -- sign-tx --tx <base64>`); its
 frames are identical to the JavaScript sender's (for uncompressed payloads: the two DEFLATE
@@ -651,12 +676,12 @@ node host/optical/near-signer-qr.mjs sign-tx --tx <base64>     # for real: shows
    (**Create a new wallet** walks through the backup check: three words to pick.)
 4. In the Simulator menu choose **Features › Face ID › Enrolled**. When a Face ID prompt appears,
    choose **Features › Face ID › Matching Face**.
-5. Try the UI on its own: **Accounts › Simulate a request** (Debug builds only) sends a USDC
+5. Try the UI on its own: **Home › Simulate a request** (Debug builds only) sends a USDC
    transfer, a NEAR Intents swap, a DAO proposal, a DAO vote or a NEAR transfer.
    **Add account** creates Account 2. **Features › Toggle Appearance** (⇧⌘A) switches the
    Simulator between light and dark; Settings › Appearance overrides it inside the app.
 6. Drive it from the Mac. The Simulator has no Bluetooth, so Simulator builds listen on
-   `127.0.0.1:9999` (the home screen shows "Simulator mode"):
+   `127.0.0.1:9999` (with Ledger Mode on, the home screen shows "Simulator mode"):
 
    ```bash
    python3 host/python/near_signer_host.py pubkey
@@ -678,7 +703,8 @@ node host/optical/near-signer-qr.mjs sign-tx --tx <base64>     # for real: shows
    bundle id from `com.example.near-signer` to something unique.
 2. Turn on Developer Mode on the phone (**Settings › Privacy & Security**), then run the app from
    Xcode. The phone must have a passcode.
-3. Create or restore a wallet. Keep the app open: Bluetooth stops in the background.
+3. Create or restore a wallet. For Bluetooth, turn on Ledger Mode in How to connect or Settings ›
+   Connection (it is off until then) and keep the app open: Bluetooth stops in the background.
 
 **Bluetooth with near-cli-rs** (macOS: allow Bluetooth for your terminal app when asked):
 
@@ -698,16 +724,15 @@ For Account 2, use `--seed-phrase-hd-path "44'/397'/0'/0'/2'"`.
 The phone advertises as a Ledger Nano X. near-cli-rs has no device chooser: it scans for about a
 second and connects to the first Ledger-like device in the list, in an order set by the
 computer's Bluetooth stack. With several phones running NEAR Signer, or a real Nano X nearby,
-keep only one advertising: the app stops Bluetooth in the background, or turn it off in Settings.
+keep only one advertising: the app stops Bluetooth in the background, or turn Ledger Mode off.
 Browsers (near-connect) show a chooser instead.
 
 **Bluetooth with a near-connect dapp**:
 
 1. Open the dapp in Chrome or Edge on a computer.
 2. Choose the **Ledger** wallet, then **Bluetooth**, then **NEAR Signer** in the browser's device
-   chooser (classic accounts only: Ledger wallets read 32-byte keys). Or choose the **NEAR Signer**
-   wallet where the dapp offers it, pick the account type, and press **Use Bluetooth instead** on
-   the request screen: that route carries quantum-safe accounts too.
+   chooser (classic accounts only: Ledger wallets read 32-byte keys). The **NEAR Signer** wallet
+   goes through the camera only; quantum-safe accounts use it.
 
 **Any other tool** can go through `near-signer-host --ble` (`pip install bleak`), for example
 with a transaction prepared offline by near-cli-rs:
@@ -737,7 +762,7 @@ terminal or a phone that can't keep up, or to try a faster one. The
 codes follow the window: a resize or a font change while they are up re-lays them out, and a change
 of height re-cuts the request (the phone starts over). The browser page and the near-connect
 executor pick the bytes per code from the width they have, about 4 pixels a module, keep a small
-request's code small, and the executor follows its width too. On the phone, tap **Scan from computer** on the
+request's code small, and the executor follows its width too. On the phone, tap **Scan Code** on the
 home screen and point the camera at them; the request appears, review it and tap **Approve**. The phone then
 shows one QR code with the signature: hold it up to the computer's camera if the tool offers one,
 or type or paste the letters shown under it at the prompt below the codes (case and spaces don't
@@ -782,18 +807,30 @@ contract on `helper.trezu.near` ([near-account-sponsor](https://github.com/NEAR-
 `create_universal_account` with the account's key-only state init, signed with a public
 function-call key that can call only that method, 30 TGas (about 10 burnt), no deposit. When the
 sponsor can't (testnet, its rate limit, a network error), one that does not
-exist yet asks for its first deposit (the id to copy, then "I've sent it, check again"); one funded
+exist yet asks for its first deposit (the address to copy, then "I've sent it"); one funded
 but not activated gets one more request from the phone, "Activate the account" (signer and
 receiver the account, one key-only `UniversalStateInit`, nonce `bootstrap_nonce + 1`). The app's
 request follows once the key is on the chain. The executor trusts ML-DSA-65 signatures (WebCrypto has none); the
-network verifies them. In a browser with Web Bluetooth (Chrome, Edge) every request screen also
-offers **Use Bluetooth instead**: Connect over Bluetooth (the browser's device chooser needs the
-click), the phone listed as NEAR Signer, the request over the Ledger protocol in standard
-250-byte chunks, the answer typed by its length; the executor remembers the way taken and offers
-**Use the camera instead** the other way round. Safari and Firefox see the codes only. The
-manifest's `permissions` need `"bluetooth": true` for that (near-connect then gives the iframe
-`allow="bluetooth *"`; without it the chooser refuses and the executor says so), next to
-`storage` and `allowsOpen`. With the patch in `host/patches/`, near-cli-rs itself
+network verifies them. In a browser with Web Bluetooth (Chrome, Edge) each request screen also
+offers Bluetooth ("Use Bluetooth instead", and back with "Use the camera instead"): the request
+goes to the phone's Ledger Mode over the Ledger protocol (see "Protocol"), with P1's bit `0x40`
+for a quantum-safe key, and the answer comes back the same way, with no code to scan. "Connect
+over Bluetooth" opens the browser's device chooser; the link stays up for the rest of the flow
+and closes when it ends, and the way the last request went is the one the next starts with. Its screens fit the 417 × 556 pixels near-connect gives a sandboxed
+wallet on a computer (and its bottom sheet on a phone). Each call is one flow, its steps counted
+across all its screens ("Step 2 of 4", over one bar per step): a choice on the computer is one
+step, and each request to the phone two, its codes ("Scan this code with NEAR Signer", "Check the
+details there, then approve") and the phone's answer. Sign-in is four: the account type, the two
+of the address, and the account; a sign-in with a message six; a batch of transactions or
+delegate actions two per item; an account that needs a deposit or an activation adds its steps
+when that turns out. The account screen lists the accounts FastNEAR's index gives for the key and
+the key's own account, the first one chosen, and its button names the account it connects
+("Continue as …"); typing an account in is folded away under "My account isn't listed", and open
+with a note when the index can't be reached. A request that went through ends on a check mark,
+then the next step or the window closing, and one the phone refused on what happened in plain
+words and Close. The manifest's `permissions` need
+`storage`, `allowsOpen` and `bluetooth` (without it the device chooser is refused, and the
+executor says so and offers the camera). With the patch in `host/patches/`, near-cli-rs itself
 gains `sign-with-near-signer-qr` (and `use-near-signer-qr` for the faucet-sponsored account
 creation), which shows the codes and takes the typed or pasted answer in place of a Ledger.
 `--signature-scheme ml-dsa-65` (near-cli-rs's existing option, asked for when missing) selects the
@@ -858,7 +895,9 @@ Verified on Linux (Swift 6.2 + swift-crypto):
 - **Python e2e tests.** All 20 pass, including fast mode over TCP and emulated BLE (checked on the wire). They check signed transactions byte for byte against near-api-js, and that the quantum-safe path signs a transaction, a delegate action and a message with ML-DSA-65 over the Ledger protocol; the universal account id and key handle match nearcore's and near-api-js's vectors.
 - **near-connect.** The real near-connect Ledger executor (fetched from GitHub) completed MTU
   negotiation, get version, get public key, transaction signing and NEP-413 signing over the
-  emulated BLE link.
+  emulated BLE link. The NEAR Signer executor's own Bluetooth transport passes its 5 tests against
+  the simulator's BLE packets: framing, chunking, status words, and classic and quantum-safe keys
+  and signatures.
 - **near-cli-rs 0.30.1.** Its `sign-later` output was signed through the host CLI and the
   simulator, and `near transaction print-transaction signed` decoded the result with the same hash.
 - **Camera transfer.** The JavaScript and Rust senders' frames, with 30% dropped and the rest
@@ -867,11 +906,6 @@ Verified on Linux (Swift 6.2 + swift-crypto):
   loss. The three fountain-code implementations agree frame for frame; 18 Node and 27 Rust
   tests cover the codecs. The simulator's quantum-safe account signs the same way; Node checks
   the answer's shape and the Rust binary verifies the 3309-byte signature.
-- **Executor over Bluetooth.** The near-connect executor's own Web Bluetooth transport
-  (`host/optical/executor/ble.js`) ran against the simulator's BLE packets through the same fake
-  `navigator.bluetooth` the compat harness uses (`host/compat/fake-bluetooth.mjs`): framing,
-  APDUs, status words, a classic key and signature (verified), the quantum-safe key and its
-  3309-byte signature; `browser-test/test-dapp-ble.mjs` drove its screens in Chromium.
 - **Quantum-safe derivation.** NEP-649's test vectors (its two 24-word vectors at
   `m/44'/397'/0'` and `m/44'/397'/0'/0'/1'`, and the first SLIP-10-shaped one) give the same node
   secrets and public keys in Swift, and NEP-645's secret-key example the same handle.

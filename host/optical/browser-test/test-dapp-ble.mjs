@@ -6,9 +6,11 @@
 // the way they would against the phone, with no Bluetooth adapter. The simulator is started here.
 //
 // Connect with the classic key: the request screen offers "Use Bluetooth instead", the Bluetooth
-// screen connects on a click and the account list follows; the choice is remembered, so the next
-// request (a message to sign) starts over Bluetooth; a cancelled device chooser is said on the
-// screen with the button back; "Use the camera instead" brings the codes up again. Then the
+// screen (its step: what to do on the phone, Connect over Bluetooth) connects on a click, the
+// next step waits for the approval on the phone, and the account list follows; the link closes
+// once the flow is done. The choice is remembered, so the next request (a message to sign) starts
+// over Bluetooth; a cancelled device chooser is said on the screen with the button back; "Use the
+// camera instead" brings the codes up again. Then the
 // quantum-safe key over Bluetooth: P1's bit 0x40 on every APDU, the key's universal account in
 // the list, and a message signed with ML-DSA-65 (the flag follows the connected account's key).
 // Nothing is sent to testnet.
@@ -237,10 +239,17 @@ await frame.click("#bluetooth");
 await page.waitForTimeout(400);
 console.log(
     "Bluetooth screen:",
-    (await frame.textContent(".title")).trim(),
+    (await frame.textContent("#step")).trim(),
     "|",
-    (await frame.textContent(".lead")).replace(/\s+/g, " ").trim().slice(0, 90),
+    (await frame.textContent("#connecting .title")).trim(),
+    "|",
+    (await frame.textContent("#connecting .steps")).replace(/\s+/g, " ").trim(),
 );
+check(
+    /Ledger Mode/.test(await frame.textContent("#connecting .steps")),
+    "the screen doesn't say to turn on Ledger Mode",
+);
+check((await frame.textContent("#step")).trim() === "Step 2 of 4", "connecting is not step 2 of the sign-in");
 check(await frame.isVisible("#connect"), "no Connect over Bluetooth button");
 check(await frame.isVisible("#camera-instead"), "no way back to the camera");
 await shot(page, "ble-connect-screen");
@@ -257,15 +266,24 @@ check(/No phone chosen/.test(cancelled), "a cancelled chooser is not explained")
 check(!(await frame.$eval("#connect", (b) => b.disabled)), "the Connect button stayed disabled");
 await shot(page, "ble-chooser-cancelled");
 
-// The real thing: the status lines (recorded in the page, as the simulator answers faster than
-// a poll would see them), then the account list.
+// The real thing: the status lines and the approval step (recorded in the page, as the simulator
+// answers faster than a poll would see them), then the account list.
 await frame.evaluate(() => {
     window.__statuses = [];
-    const target = document.getElementById("status");
-    new MutationObserver(() => {
-        const text = target.textContent.trim();
+    const record = (text) => {
         if (text && window.__statuses[window.__statuses.length - 1] !== text) window.__statuses.push(text);
-    }).observe(target, { childList: true, characterData: true, subtree: true });
+    };
+    // The account list replaces the Bluetooth screen: nothing more to record then.
+    new MutationObserver(() => {
+        const linking = document.getElementById("linking");
+        if (!linking) return;
+        record(linking.textContent.trim());
+        if (!document.getElementById("approving").hidden) {
+            record(
+                `${document.getElementById("step").textContent}: ${document.querySelector("#approving .title").textContent}`,
+            );
+        }
+    }).observe(document.body, { childList: true, characterData: true, subtree: true, attributes: true });
 });
 await frame.click("#connect");
 await frame.waitForSelector("#list", { timeout: 30000 });
@@ -276,8 +294,8 @@ check(
     "no connecting status",
 );
 check(
-    statuses.some((s) => /share the address/.test(s)),
-    "no waiting-for-the-phone status",
+    statuses.some((s) => /^Step 3 of 4: Allow it on your phone/.test(s)),
+    "no approval step while the phone was asked",
 );
 const rows = await frame.$$eval("#list .account", (buttons) => buttons.map((b) => b.dataset.account));
 console.log("account list:", rows);
@@ -285,17 +303,16 @@ check(
     rows.some((id) => /^[0-9a-f]{64}$/.test(id)),
     "the implicit account of the simulator's key is not listed",
 );
-check(
-    stats.connects === 1 && links.size === 0,
-    `${stats.connects} connections, ${links.size} still open after the request`,
-);
+check(stats.connects === 1, `${stats.connects} connections for one request`);
 check(stats.mlDsa65Apdus === 0, "the classic key was asked for with the ML-DSA-65 bit");
 await shot(page, "ble-accounts");
 await frame.click("#list .account:last-child");
+await frame.click("#use");
 await page.waitForFunction(() => /^Signed in as/.test(document.getElementById("log").textContent), null, {
     timeout: 20000,
 });
 console.log("dapp log:", (await dappLog()).split("\n")[0]);
+check(links.size === 0, `${links.size} links still open after the sign-in`);
 
 // 2. A message to sign: the transport is remembered, so the request starts over Bluetooth.
 await page.click("#sign-message");
@@ -363,6 +380,7 @@ check(stats.mlDsa65Apdus - quantumBefore === 1, "get public key went without P1'
 check(quantumRows.includes(zeroU), `the list does not offer the key's universal account ${zeroU}`);
 await shot(page, "ble-quantum-accounts");
 await frame.click(`#list .account[data-account="${zeroU}"]`);
+await frame.click("#use");
 await page.waitForFunction((id) => document.getElementById("log").textContent.includes(`Signed in as ${id}`), zeroU, {
     timeout: 20000,
 });

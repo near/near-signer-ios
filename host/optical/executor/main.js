@@ -1,10 +1,10 @@
 // NEAR Signer executor for near-connect: the request goes to the phone as a loop of QR codes and
 // the answer comes back as one QR code, or as a loop of codes when it is longer than one holds
-// (see README.md "Camera transfer"); or, in a browser with Web Bluetooth, both go over Bluetooth
-// to the phone's Ledger Nano X emulation (README.md "Protocol", ble.js here). The camera needs no
-// radio: the phone's camera is the only input, and a camera on this side (live, or a photo taken
-// in place on a phone or tablet), or typing, the way back. Each request screen offers the other
-// way, and the executor remembers the choice.
+// (see README.md "Camera transfer"). That needs no radio: the phone's camera is the only input, and
+// a camera on this side (live, or a photo taken in place on a phone or tablet), or typing, the way
+// back. In a browser with Web Bluetooth (Chrome, Edge) every request can go over Bluetooth
+// instead, to the phone's Ledger Mode (README.md "Protocol", ble.js here): each request screen
+// offers the other way, and the way taken is remembered for the next request.
 //
 // The phone's key is ed25519 or ML-DSA-65 (post-quantum, NEP-645), chosen by the connect
 // screen's account type. Both are keys of the phone's recovery phrase at the same derivation path,
@@ -29,7 +29,7 @@
 //     "id": "near-signer-qr",
 //     "name": "NEAR Signer",
 //     "icon": "https://<your host>/icon.png",
-//     "description": "An iPhone as a hardware wallet, through QR codes: no Bluetooth, no USB.",
+//     "description": "An iPhone as a hardware wallet, through QR codes or Bluetooth: no USB.",
 //     "website": "https://github.com/Near-One/near-signer",
 //     "version": "1.0.0",
 //     "executor": "https://<your host>/near-signer-qr-executor.js",
@@ -76,65 +76,156 @@ const FPS = 20;
 
 // MARK: - Screens
 
+// The look is iOS in dark mode, to match the phone: near-connect's modal is near-black, cards are
+// iOS's grouped greys, and the accent is NEAR Signer's green. near-connect gives the executor
+// 417 × 556 pixels on a computer (its footer is under that) and a sheet the width of the screen on
+// a phone, so every screen fits that box with no scrolling. Screens and their parts move on one
+// spring (`--spring`, a CSS linear() curve with a little overshoot where the browser has it, an
+// iOS ease-out otherwise); with Reduce Motion they cross-fade instead.
 const STYLE = `<style>
-  :root { color-scheme: dark; --bg: #1d1f20; --card: rgba(255, 255, 255, 0.05); --line: rgba(255, 255, 255, 0.15);
-          --text: #fff; --muted: #ada5a4; --accent: #00d4aa; --accent-ink: #06211a; --danger: #ff6b6b; }
-  body { margin: 0; background: var(--bg); color: var(--text); font: 14px/1.45 system-ui, -apple-system, sans-serif; }
-  .panel { max-width: 440px; margin: 0 auto; padding: 20px 18px 18px; }
-  .header { text-align: center; margin-bottom: 10px; }
-  .title { font-size: 19px; font-weight: 600; margin: 0 0 4px; }
-  .subtitle { color: var(--muted); font-size: 13px; margin: 0; overflow-wrap: anywhere; }
-  .account-id { display: block; margin-top: 4px; font-family: ui-monospace, Menlo, monospace; font-size: 12.5px; color: var(--text); word-break: break-all; }
-  .code-card { background: #fff; border-radius: 12px; padding: 8px; width: 216px; max-width: 100%; margin: 14px auto 0; box-sizing: border-box; }
-  canvas { width: 100%; aspect-ratio: 1; display: block; }
-  .progress { color: var(--muted); font-size: 12px; margin: 8px 0 0; text-align: center; font-variant-numeric: tabular-nums; }
-  .progress:empty { display: none; }
-  /* One line that says what to do now, under the code and on the answer screen. */
-  .lead { color: var(--muted); font-size: 13px; line-height: 1.5; text-align: center; margin: 12px 0 0; text-wrap: pretty; }
-  .lead b { color: var(--text); font-weight: 600; white-space: nowrap; }
+  :root { color-scheme: dark; --bg: #0d0d0d; --card: #1c1c1e; --card-2: #2c2c2e; --line: rgba(84, 84, 88, 0.65);
+          --text: #fff; --muted: rgba(235, 235, 245, 0.6); --faint: rgba(235, 235, 245, 0.3);
+          --accent: #34c796; --accent-ink: #04150f; --danger: #ff453a; --ok: #30d158;
+          --ease: cubic-bezier(0.32, 0.72, 0, 1); --spring: var(--ease); }
+  @supports (transition-timing-function: linear(0, 1)) {
+    :root { --spring: linear(0, 0.009, 0.035 2.1%, 0.141 4.4%, 0.723 12.9%, 0.938 16.7%, 1.017 19.4%, 1.067, 1.089 24.3%, 1.079 26.6%, 1.038 33.3%, 0.997 41%, 0.988 48.1%, 1.001 66.4%, 1); }
+  }
+  html, body { margin: 0; background: var(--bg); }
+  body { color: var(--text); font: 15px/1.4 -apple-system, BlinkMacSystemFont, "SF Pro Text", system-ui, sans-serif; -webkit-font-smoothing: antialiased; }
+  .panel { max-width: 417px; min-height: 100%; margin: 0 auto; padding: 16px 20px 16px; box-sizing: border-box; display: flex; flex-direction: column; animation: enter 0.5s var(--spring) both; }
+  @keyframes enter { from { opacity: 0; transform: translateY(14px) scale(0.98); } }
+  .slide-in { animation: slide-in 0.5s var(--spring) both; }
+  .slide-back { animation: slide-back 0.5s var(--spring) both; }
+  @keyframes slide-in { from { opacity: 0; transform: translateX(28px); } }
+  @keyframes slide-back { from { opacity: 0; transform: translateX(-28px); } }
   [hidden] { display: none !important; }
-  .alternatives { color: var(--muted); font-size: 12px; margin: 8px 0 0; text-align: center; }
-  .nobreak { white-space: nowrap; }
-  .linkish { background: none; border: 0; color: var(--accent); font: inherit; cursor: pointer; padding: 0; }
-  input, textarea { font: inherit; width: 100%; box-sizing: border-box; background: rgba(255, 255, 255, 0.05); color: var(--text); border: 1px solid var(--line); border-radius: 10px; padding: 11px 12px; outline: none; }
-  input:focus, textarea:focus { border-color: var(--accent); }
-  textarea.answer { font-family: ui-monospace, Menlo, monospace; font-size: 13px; letter-spacing: 0.5px; text-transform: uppercase; min-height: 50px; resize: none; }
-  textarea.copyable { font-family: ui-monospace, Menlo, monospace; font-size: 13px; resize: none; word-break: break-all; }
-  .btn { display: block; width: 100%; font: inherit; font-weight: 600; font-size: 15px; padding: 12px; border-radius: 12px; border: 0; cursor: pointer; margin-top: 10px; background: var(--accent); color: var(--accent-ink); }
-  .btn:disabled { opacity: 0.5; cursor: default; }
-  .btn-text { background: none; border: 0; color: var(--muted); font: inherit; font-size: 13px; cursor: pointer; display: block; margin: 6px auto 0; padding: 6px 10px; }
-  .btn-text:hover { color: var(--text); }
+
+  /* The top line: where the person is, and a way out. */
+  .topbar { display: flex; align-items: center; justify-content: space-between; min-height: 30px; }
+  .step { color: var(--muted); font-size: 13px; font-weight: 600; letter-spacing: 0.01em; font-variant-numeric: tabular-nums; }
+  .pill { font: inherit; font-size: 14px; font-weight: 500; color: var(--text); background: var(--card-2); border: 0; border-radius: 999px; padding: 6px 14px; cursor: pointer; transition: transform 0.3s var(--spring), background 0.2s; }
+  .pill:hover { background: #3a3a3c; }
+  .pill:active { transform: scale(0.94); }
+  .bars { display: flex; gap: 6px; margin: 10px 0 14px; }
+  .bars i { flex: 1; height: 4px; border-radius: 2px; background: var(--card-2); overflow: hidden; position: relative; }
+  .bars i::after { content: ""; position: absolute; inset: 0; background: var(--accent); border-radius: inherit; transform: scaleX(0); transform-origin: left; transition: transform 0.7s var(--spring); }
+  .bars i.on::after { transform: scaleX(1); }
+  .bars i.now::after { transform: scaleX(1); animation: breathe 1.6s ease-in-out infinite; }
+  @keyframes breathe { 50% { opacity: 0.45; } }
+
+  .header { margin-bottom: 4px; }
+  .title { font-size: 22px; line-height: 1.2; font-weight: 700; letter-spacing: -0.01em; margin: 0 0 4px; text-wrap: balance; }
+  .subtitle { color: var(--muted); font-size: 14px; margin: 0; overflow-wrap: anywhere; }
+  .account-id { display: block; margin-top: 2px; font-family: ui-monospace, "SF Mono", Menlo, monospace; font-size: 12.5px; color: var(--text); word-break: break-all; }
+
+  /* The request's codes: on white, as a phone's camera wants them. */
+  .code-wrap { width: 240px; max-width: 100%; margin: 12px auto 0; }
+  .code-card { background: #fff; border-radius: 16px; padding: 6px; width: 100%; margin: 0 auto; box-sizing: border-box; box-shadow: 0 8px 30px rgba(52, 199, 150, 0.12); animation: pop 0.6s var(--spring) both 0.08s; }
+  @keyframes pop { from { opacity: 0; transform: scale(0.9); } }
+  canvas { width: 100%; aspect-ratio: 1; display: block; border-radius: 10px; }
+  .progress { color: var(--muted); font-size: 12px; margin: 6px 0 0; text-align: center; font-variant-numeric: tabular-nums; }
+  .progress:empty { display: none; }
+
+  /* What to do, as numbered lines. */
+  .steps { list-style: none; margin: 14px 0 0; padding: 0; display: flex; flex-direction: column; gap: 10px; }
+  .steps li { display: flex; gap: 10px; align-items: flex-start; font-size: 14px; line-height: 1.4; color: var(--muted); text-wrap: pretty; }
+  .steps li b { color: var(--text); font-weight: 600; }
+  .steps .n { flex: none; width: 22px; height: 22px; border-radius: 50%; background: var(--card-2); color: var(--text); font-size: 12px; font-weight: 700; display: grid; place-items: center; margin-top: -1px; }
+  .lead { color: var(--muted); font-size: 14px; line-height: 1.45; margin: 8px 0 0; text-wrap: pretty; }
+  .lead b { color: var(--text); font-weight: 600; }
+
+  /* The phone facing the computer: the picture on the answer screen. */
+  .hold { display: grid; place-items: center; height: 170px; margin: 10px 0 2px; }
+  .hold svg { overflow: visible; }
+  .hold .phone { animation: lift 2.4s var(--ease) infinite; transform-origin: 50% 100%; }
+  @keyframes lift { 0%, 100% { transform: translateY(4px) rotate(-3deg); } 50% { transform: translateY(-6px) rotate(0deg); } }
+  .hold .scan { animation: scan 2.4s ease-in-out infinite; }
+  @keyframes scan { 0%, 100% { transform: translateY(0); opacity: 0.2; } 50% { transform: translateY(62px); opacity: 0.9; } }
+
+  .spacer { flex: 1; min-height: 8px; }
+  .btn { display: flex; align-items: center; justify-content: center; gap: 8px; width: 100%; font: inherit; font-weight: 600; font-size: 17px; padding: 14px; border-radius: 14px; border: 0; cursor: pointer; margin-top: 12px; background: var(--accent); color: var(--accent-ink); transition: transform 0.35s var(--spring), filter 0.2s, opacity 0.2s; }
+  .btn:hover { filter: brightness(1.06); }
+  .btn:active { transform: scale(0.97); }
+  .btn:disabled { opacity: 0.45; cursor: default; transform: none; }
+  .btn.quiet { background: var(--card-2); color: var(--text); }
+  .btn-text { background: none; border: 0; color: var(--accent); font: inherit; font-size: 15px; cursor: pointer; display: block; margin: 8px auto 0; padding: 6px 10px; border-radius: 8px; }
+  .btn-text:hover { background: rgba(52, 199, 150, 0.1); }
   .row { display: flex; justify-content: center; gap: 8px; }
-  .row .btn-text { margin: 6px 0 0; }
-  .spinner.small { width: 22px; height: 22px; border-width: 2.5px; margin: 16px auto 0; }
-  .error { color: var(--danger); font-size: 13px; margin: 8px 0 0; }
+  .row .btn-text { margin: 4px 0 0; }
+  .linkish { background: none; border: 0; color: var(--accent); font: inherit; cursor: pointer; padding: 0; }
+  .nobreak { white-space: nowrap; }
+  .alternatives { color: var(--muted); font-size: 13px; margin: 10px 0 0; text-align: center; }
+
+  input, textarea { font: inherit; width: 100%; box-sizing: border-box; background: var(--card); color: var(--text); border: 1px solid transparent; border-radius: 12px; padding: 12px 14px; outline: none; transition: border-color 0.2s, box-shadow 0.2s; }
+  input:focus, textarea:focus { border-color: var(--accent); box-shadow: 0 0 0 4px rgba(52, 199, 150, 0.15); }
+  textarea.answer { font-family: ui-monospace, "SF Mono", Menlo, monospace; font-size: 13px; letter-spacing: 0.5px; text-transform: uppercase; min-height: 54px; resize: none; }
+  textarea.copyable { font-family: ui-monospace, "SF Mono", Menlo, monospace; font-size: 13px; resize: none; word-break: break-all; }
+  .error { color: var(--danger); font-size: 13.5px; margin: 10px 0 0; text-align: center; animation: nudge 0.4s var(--ease); }
   .error:empty { display: none; }
-  .list { display: flex; flex-direction: column; gap: 8px; margin-top: 12px; }
-  button.account { font: inherit; text-align: left; width: 100%; padding: 11px 12px; border: 1px solid var(--line); border-radius: 12px; background: var(--card); color: var(--text); cursor: pointer; display: flex; align-items: center; gap: 10px; }
-  button.account:hover { background: rgba(255, 255, 255, 0.08); }
-  .account-name { flex: 1; min-width: 0; font-family: ui-monospace, Menlo, monospace; font-size: 13px; overflow-wrap: anywhere; }
-  .account-note { color: var(--muted); font-size: 11.5px; font-family: system-ui, -apple-system, sans-serif; display: block; margin-top: 2px; }
-  .chevron { color: var(--muted); flex: none; font-size: 18px; line-height: 1; }
-  details { margin-top: 12px; }
-  summary { cursor: pointer; color: var(--muted); font-size: 13px; list-style: none; }
-  summary::before { content: "\\203A"; display: inline-block; width: 14px; transition: transform 0.15s; }
+  @keyframes nudge { 20% { transform: translateX(-5px); } 45% { transform: translateX(4px); } 70% { transform: translateX(-2px); } }
+
+  /* Lists and choices: iOS's inset grouped cells. */
+  .list { display: flex; flex-direction: column; margin-top: 14px; background: var(--card); border-radius: 14px; overflow: hidden; }
+  button.account { font: inherit; text-align: left; width: 100%; padding: 12px 14px; border: 0; background: none; color: var(--text); cursor: pointer; display: flex; align-items: center; gap: 10px; position: relative; transition: background 0.15s; }
+  button.account + button.account::before { content: ""; position: absolute; top: 0; left: 14px; right: 0; border-top: 0.5px solid var(--line); }
+  button.account:hover { background: var(--card-2); }
+  .account-name { flex: 1; min-width: 0; font-family: ui-monospace, "SF Mono", Menlo, monospace; font-size: 13px; overflow-wrap: anywhere; }
+  .account-note { color: var(--muted); font-size: 12px; font-family: -apple-system, system-ui, sans-serif; display: block; margin-top: 2px; }
+  .chevron { color: var(--faint); flex: none; font-size: 20px; line-height: 1; }
+  details { margin-top: 14px; }
+  summary { cursor: pointer; color: var(--muted); font-size: 14px; list-style: none; }
+  summary::-webkit-details-marker { display: none; }
+  summary::before { content: "\\203A"; display: inline-block; width: 14px; transition: transform 0.3s var(--spring); }
   details[open] summary::before { transform: rotate(90deg); }
   details[open] summary { margin-bottom: 8px; }
-  .field-label { font-size: 12px; color: var(--muted); margin: 8px 0 6px; display: block; }
-  /* Choices one under the other, each a card that is the label of its radio, with a line under its name. */
-  .choices { display: flex; flex-direction: column; gap: 8px; }
-  .choice { display: flex; align-items: flex-start; gap: 10px; padding: 11px 12px; border: 1px solid var(--line); border-radius: 12px; background: var(--card); cursor: pointer; }
-  .choice:hover { background: rgba(255, 255, 255, 0.08); }
-  .choice:has(input:checked) { border-color: var(--accent); background: rgba(0, 212, 170, 0.08); }
-  .choice:has(input:focus-visible) { outline: 2px solid var(--accent); outline-offset: 2px; }
-  .choice input { flex: none; width: 16px; height: 16px; margin: 2px 0 0; padding: 0; accent-color: var(--accent); cursor: pointer; }
+  details[open] > :not(summary) { animation: enter 0.4s var(--spring) both; }
+  .field-label { font-size: 13px; color: var(--muted); margin: 10px 0 6px; display: block; }
+  .choices { display: flex; flex-direction: column; background: var(--card); border-radius: 14px; overflow: hidden; }
+  .choice { display: flex; align-items: flex-start; gap: 12px; padding: 13px 14px; cursor: pointer; position: relative; transition: background 0.15s; }
+  .choice + .choice::before { content: ""; position: absolute; top: 0; left: 46px; right: 0; border-top: 0.5px solid var(--line); }
+  .choice:hover { background: var(--card-2); }
+  .choice:has(input:focus-visible) { outline: 2px solid var(--accent); outline-offset: -2px; }
+  .choice input { flex: none; appearance: none; width: 20px; height: 20px; margin: 1px 0 0; padding: 0; border-radius: 50%; border: 2px solid var(--faint); cursor: pointer; transition: border 0.3s var(--spring); }
+  .choice input:checked { border: 6px solid var(--accent); }
   .choice-text { flex: 1; min-width: 0; }
+  .account-choice .account-name { display: block; font-size: 13.5px; line-height: 1.35; }
+  .account-choice:has(input:checked) { background: rgba(52, 199, 150, 0.08); }
+  #list { max-height: 228px; overflow-y: auto; }
   .choice-title { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; font-weight: 600; }
-  .choice-line { display: block; margin-top: 2px; color: var(--muted); font-size: 12.5px; line-height: 1.4; }
-  .tag { font-size: 11px; font-weight: 600; line-height: 1; padding: 3px 7px; border-radius: 999px; background: rgba(0, 212, 170, 0.16); color: var(--accent); white-space: nowrap; }
-  .spinner { width: 28px; height: 28px; border: 3px solid var(--line); border-top-color: var(--accent); border-radius: 50%; margin: 28px auto 14px; animation: spin 0.8s linear infinite; }
+  .choice-line { display: block; margin-top: 2px; color: var(--muted); font-size: 13px; line-height: 1.4; }
+  .tag { font-size: 11px; font-weight: 600; line-height: 1; padding: 3px 7px; border-radius: 999px; background: rgba(52, 199, 150, 0.16); color: var(--accent); white-space: nowrap; }
+  .muted { color: var(--muted); font-size: 12.5px; }
+
+  /* Waiting: three dots that breathe, under what is happening. */
+  .wait { flex: 1; min-height: 420px; display: flex; flex-direction: column; align-items: center; justify-content: center; text-align: center; gap: 6px; padding-bottom: 30px; }
+  .dots { display: flex; gap: 8px; margin-bottom: 14px; }
+  .dots i { width: 10px; height: 10px; border-radius: 50%; background: var(--accent); animation: dot 1.2s var(--ease) infinite; }
+  .dots i:nth-child(2) { animation-delay: 0.15s; }
+  .dots i:nth-child(3) { animation-delay: 0.3s; }
+  @keyframes dot { 0%, 80%, 100% { transform: scale(0.6); opacity: 0.35; } 40% { transform: scale(1); opacity: 1; } }
+  .spinner.small { width: 22px; height: 22px; border: 2.5px solid var(--card-2); border-top-color: var(--accent); border-radius: 50%; margin: 14px auto 0; animation: spin 0.8s linear infinite; }
   @keyframes spin { to { transform: rotate(360deg); } }
-  .muted { color: var(--muted); font-size: 12px; }
+
+  /* The outcome: a check that draws itself in a ring that springs in, or a cross that shakes. */
+  .result { flex: 1; min-height: 440px; display: flex; flex-direction: column; align-items: center; justify-content: center; text-align: center; padding: 0 8px 24px; }
+  .badge { width: 96px; height: 96px; border-radius: 50%; display: grid; place-items: center; position: relative; animation: badge 0.7s var(--spring) both; }
+  .badge.ok { background: rgba(48, 209, 88, 0.16); color: var(--ok); }
+  .badge.fail { background: rgba(255, 69, 58, 0.16); color: var(--danger); animation: badge 0.6s var(--spring) both, shake 0.5s var(--ease) 0.45s; }
+  .badge::after { content: ""; position: absolute; inset: 0; border-radius: 50%; border: 2px solid currentColor; opacity: 0; animation: ripple 0.9s var(--ease) 0.25s; }
+  .badge svg path { stroke-dasharray: 40; stroke-dashoffset: 40; animation: draw 0.45s var(--ease) 0.28s forwards; }
+  @keyframes badge { from { transform: scale(0.4); opacity: 0; } }
+  @keyframes ripple { from { opacity: 0.6; transform: scale(1); } to { opacity: 0; transform: scale(1.7); } }
+  @keyframes draw { to { stroke-dashoffset: 0; } }
+  @keyframes shake { 20% { transform: translateX(-8px); } 40% { transform: translateX(7px); } 60% { transform: translateX(-4px); } 80% { transform: translateX(2px); } }
+  .result .title { margin-top: 20px; }
+  .result .subtitle { max-width: 320px; }
+
+  @media (prefers-reduced-motion: reduce) {
+    *, *::before, *::after { animation-duration: 0.01ms !important; animation-iteration-count: 1 !important; transition-duration: 0.01ms !important; }
+    .panel, .slide-in, .slide-back { animation: fade 0.2s ease both !important; }
+    @keyframes fade { from { opacity: 0; } }
+    .badge svg path { stroke-dashoffset: 0; }
+  }
 </style>`;
 
 function showScreen(html) {
@@ -142,15 +233,114 @@ function showScreen(html) {
     return (id) => document.getElementById(id);
 }
 
-/// A centered title and a muted line under it, as near-connect's own screens have.
+/// A title and a muted line under it.
 function header(title, subtitle = "") {
     return `<div class="header"><h2 class="title">${escapeHtml(title)}</h2>${subtitle ? `<p class="subtitle">${subtitle}</p>` : ""}</div>`;
 }
 
-/// Something is happening that the person can't influence: say what, with a spinner.
+// MARK: - The steps
+
+/// Where the person is in what the app asked for, counted across every screen of it: a
+/// connection, a sign-in with a message, a batch of transactions. A choice made on this screen is
+/// one step; each request to the phone is two, its code (scanned and approved on the phone) and
+/// the phone's answer. `at` is the step on the screen, 1-based; past `total` once the last step is
+/// done. `total` is 0 outside a flow. An account that turns out to need activating adds its steps
+/// on the way (`addSteps`).
+const flow = { total: 0, at: 0 };
+
+/// Runs `body` as a flow of `total` steps, or as part of the flow already running (a batch's
+/// transactions).
+async function inFlow(total, body) {
+    if (flow.total > 0) return body();
+    flow.total = total;
+    flow.at = 1;
+    try {
+        return await body();
+    } finally {
+        flow.total = 0;
+        flow.at = 0;
+        // A Bluetooth link lasts as long as the flow: the phone is free again once it is done.
+        bleLink?.disconnect();
+        bleLink = null;
+    }
+}
+
+function addSteps(count) {
+    if (flow.total > 0) flow.total += count;
+}
+
+function stepDone(count = 1) {
+    if (flow.total > 0) flow.at += count;
+}
+
+/// "Step 2 of 4" for the step `offset` after the current one.
+function stepLabel(offset = 0) {
+    return `Step ${Math.min(flow.at + offset, flow.total)} of ${flow.total}`;
+}
+
+/// One bar per step: done ("on"), the current one ("now", breathing), or to come (""). A long
+/// batch keeps the words only: a bar per step would be a dash.
+function stepBars(offset = 0) {
+    const current = flow.at + offset;
+    return Array.from({ length: flow.total }, (_, i) => (i + 1 < current ? "on" : i + 1 === current ? "now" : ""));
+}
+
+/// The step and Cancel, over the bars. `cancel: false` keeps the line's height for a screen
+/// that can't be cancelled (the network is busy). Outside a flow, the wallet's name.
+function topbar({ offset = 0, cancel = true } = {}) {
+    const inside = flow.total > 0;
+    const bars = inside && flow.total <= 12 ? stepBars(offset) : [];
+    return `
+        <div class="topbar"><span class="step" id="step">${inside ? stepLabel(offset) : "NEAR Signer"}</span><button class="pill" id="cancel" type="button"${cancel ? "" : ' style="visibility:hidden" tabindex="-1" aria-hidden="true"'}>Cancel</button></div>
+        <div class="bars" id="bars" aria-hidden="true">${bars.map((state) => `<i class="${state}"></i>`).join("")}</div>`;
+}
+
+/// Something is happening that the person can't influence: say what, with dots that breathe,
+/// under the step it belongs to.
 async function showLoading(title, hint = "") {
     await window.selector.ui.showIframe();
-    showScreen(`${header(title, escapeHtml(hint))}<div class="spinner"></div>`);
+    showScreen(
+        `${flow.total > 0 ? topbar({ cancel: false }) : ""}<div class="wait"><div class="dots" aria-hidden="true"><i></i><i></i><i></i></div>${header(title, escapeHtml(hint))}</div>`,
+    );
+}
+
+const CHECK = `<svg width="44" height="44" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12.5l4.5 4.5L19 7.5"/></svg>`;
+const CROSS = `<svg width="40" height="40" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" aria-hidden="true"><path d="M7 7l10 10M17 7L7 17"/></svg>`;
+
+/// How long a success stays up before the window closes: long enough to see the check draw.
+const SUCCESS_MS = 1300;
+
+/// The end of a request that went through: a check that draws itself, a line that says what
+/// happened, then near-connect's window closes by itself, or the flow's next step comes up.
+async function showSuccess(title, line = "") {
+    await window.selector.ui.showIframe();
+    const next =
+        flow.total > 0 && flow.at <= flow.total
+            ? `Next: ${stepLabel().toLowerCase()}.`
+            : "This window closes by itself.";
+    showScreen(`
+        <div class="result" role="status">
+            <div class="badge ok">${CHECK}</div>
+            ${header(title, escapeHtml(line))}
+            <p class="muted" style="margin-top:14px">${next}</p>
+        </div>`);
+    await new Promise((resolve) => setTimeout(resolve, SUCCESS_MS));
+}
+
+/// The end of a request that did not go through, said calmly: a cross that shakes once, what
+/// happened in plain words, and a button to close. Resolves when it is pressed.
+async function showFailure(title, line) {
+    await window.selector.ui.showIframe();
+    return new Promise((resolve) => {
+        const $ = showScreen(`
+            <div class="result" role="alert">
+                <div class="badge fail">${CROSS}</div>
+                ${header(title, escapeHtml(line))}
+            </div>
+            <button class="btn quiet" id="close" type="button">Close</button>`);
+        $("close").addEventListener("click", resolve);
+        $("close").focus();
+    });
 }
 
 /// "ed25519:EHk3…2iSz", the whole key as a tooltip.
@@ -199,29 +389,68 @@ function phoneVerdict(status, keyType) {
 
 // MARK: - The transfer
 
-/// Shows `request` to the phone and resolves with the response's result bytes: through the
-/// camera transfer, or over Bluetooth in a browser that has it. Each screen offers the other way,
-/// and the way the request went is remembered for the next one. Rejects with a readable error on
-/// cancel, rejection or any other status. `keyType` ("ed25519" or "ml-dsa-65") names the phone's
-/// key at `path`. `account` is the account the request is about
-/// (receiver, app), shown on its own line in monospace so a 64-character implicit id wraps
-/// instead of running off the screen.
+/// Shows `request` to the phone and resolves with the response's result bytes: as QR codes, or
+/// over Bluetooth in a browser that has it. Each screen offers the other way, and the way the
+/// request went is remembered for the next one. Rejects with a readable error on cancel,
+/// rejection or any other status. `keyType` ("ed25519" or "ml-dsa-65") names the phone's key at
+/// `path`. `account` is the account the request is about (receiver, app), shown on its own line
+/// in monospace so a 64-character implicit id wraps instead of running off the screen.
+/// The request takes two steps of the flow (a request on its own is a flow of two). With the
+/// camera: the code, which the phone scans and the person approves there (this side can't see
+/// which, as the codes go one way), then the phone's answer. Over Bluetooth: connecting, then the
+/// approval on the phone, whose answer comes back by itself.
 async function requestFromPhone(request) {
     await window.selector.ui.showIframe();
-    let transport = await preferredTransport();
-    for (;;) {
-        const outcome =
-            transport === "bluetooth" ? await requestOverBluetooth(request) : await requestOverCamera(request);
-        if (!outcome.switchTo) return outcome.result;
-        transport = outcome.switchTo;
-        await window.selector.storage.set(STORAGE_TRANSPORT, transport);
-    }
+    return inFlow(2, async () => {
+        let transport = await preferredTransport();
+        for (;;) {
+            const outcome =
+                transport === "bluetooth" ? await requestOverBluetooth(request) : await requestOverCamera(request);
+            if (outcome.switchTo) {
+                transport = outcome.switchTo;
+                await window.selector.storage.set(STORAGE_TRANSPORT, transport);
+                continue;
+            }
+            await window.selector.storage.set(STORAGE_TRANSPORT, transport);
+            stepDone(2);
+            return outcome.result;
+        }
+    });
 }
 
 /// The way the last request went, when this browser still has it; the camera otherwise.
 async function preferredTransport() {
     const stored = await window.selector.storage.get(STORAGE_TRANSPORT);
     return stored === "bluetooth" && bleAvailable() ? "bluetooth" : "camera";
+}
+
+/// The marks of the code screen's two lines: scan, then approve.
+const ICON_SCAN = `<svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" aria-hidden="true"><path d="M4 9V5h4M16 5h4v4M20 15v4h-4M8 19H4v-4"/></svg>`;
+const ICON_APPROVE = `<svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12.5l4.5 4.5L19 7.5"/></svg>`;
+
+/// A phone held up with its screen to the computer, a code on it and a line that reads it.
+const PHONE_FACING = `<svg width="120" height="150" viewBox="0 0 120 150" fill="none" aria-hidden="true">
+    <g class="phone">
+        <rect x="30" y="6" width="60" height="124" rx="14" fill="#1c1c1e" stroke="#48484a" stroke-width="2"/>
+        <rect x="50" y="12" width="20" height="6" rx="3" fill="#000"/>
+        <rect x="38" y="34" width="44" height="44" rx="6" fill="#fff"/>
+        <path d="M43 39h10v10H43zM67 39h10v10H67zM43 63h10v10H43zM58 44h4v4h-4zM58 56h8v4h-8zM67 63h4v4h-4zM73 69h4v4h-4zM58 66h4v7h-4z" fill="#000"/>
+        <rect x="38" y="90" width="44" height="6" rx="3" fill="#34c796" opacity="0.8"/>
+        <rect x="44" y="102" width="32" height="5" rx="2.5" fill="#48484a"/>
+    </g>
+    <rect class="scan" x="18" y="34" width="84" height="2" rx="1" fill="#34c796"/>
+</svg>`;
+
+/// The phone said no: in plain words, with nothing to worry about when the person declined.
+async function showRefusal(status, message) {
+    if (status === 0x6985) {
+        await showFailure("You declined on your phone", "Nothing was signed, and nothing has moved.");
+    } else {
+        await showFailure(
+            "Your phone couldn't sign this",
+            `${message.charAt(0).toUpperCase()}${message.slice(1)}.`.replace(/\.\.$/, "."),
+        );
+    }
 }
 
 /// The camera transfer: the request as QR codes, the answer read back. Resolves with
@@ -254,32 +483,49 @@ async function requestOverCamera({ kind, path, keyType, payload = new Uint8Array
             .map((item, i) => `<span class="nobreak">${item}${i === others.length - 1 ? "." : ""}</span>`)
             .join(" or ");
         const $ = showScreen(`
-            ${header(title, `${escapeHtml(detail)}${account ? `<span class="account-id">${escapeHtml(account)}</span>` : ""}`)}
+            ${topbar()}
             <div id="show">
-                <div class="code-card" id="card"><canvas id="code" width="800" height="800"></canvas></div>
+                ${header(title, `${escapeHtml(detail)}${account ? `<span class="account-id">${escapeHtml(account)}</span>` : ""}`)}
+                <div class="code-wrap"><div class="code-card" id="card"><canvas id="code" width="800" height="800"></canvas></div></div>
                 <p class="progress" id="counter"></p>
-                <p class="lead">On the iPhone, open NEAR Signer, tap <b>Scan from computer</b> and point it at this code. Approve there, then continue with the phone's answer.</p>
-                <button class="btn" id="continue" type="button">Continue</button>
+                <ol class="steps">
+                    <li><span class="n">${ICON_SCAN}</span><span>Scan this code with <b>NEAR Signer</b> on your phone.</span></li>
+                    <li><span class="n">${ICON_APPROVE}</span><span>Check the details there, then approve.</span></li>
+                </ol>
+                <div class="spacer"></div>
+                <button class="btn" id="continue" type="button">I approved it on my phone</button>
                 ${bleAvailable() ? `<button class="btn-text" id="bluetooth" type="button">Use Bluetooth instead</button>` : ""}
             </div>
             <div id="answer" hidden>
+                ${header("Show your phone to this computer", "Your phone shows a code now.")}
+                <div class="hold" id="hold" aria-hidden="true">${PHONE_FACING}</div>
                 <div class="spinner small" id="waiting" hidden></div>
                 <p class="lead" id="lead"></p>
-                <button class="btn" id="camera" type="button" hidden>Open the camera</button>
-                <button class="btn" id="photo" type="button" hidden>${touch ? "Take a photo" : "Choose a photo"}</button>
-                <p class="alternatives">Or ${alternatives}</p>
                 <input id="file" type="file" accept="image/*" capture="environment" hidden aria-label="A photo of the phone's QR code">
                 <div id="typing" hidden>
                     <textarea id="typed" class="answer" rows="2" placeholder="ABCDE FGHIJ …" autocomplete="off" spellcheck="false" autocapitalize="characters" aria-label="The phone's answer"></textarea>
                     <button class="btn" id="confirm" type="button">Confirm</button>
                 </div>
+                <div class="spacer"></div>
+                <button class="btn" id="camera" type="button" hidden>Open the Camera</button>
+                <button class="btn" id="photo" type="button" hidden>${touch ? "Take a Photo" : "Choose a Photo"}</button>
+                <p class="alternatives">Camera not working? You can ${alternatives}</p>
             </div>
             <p class="error" id="error" aria-live="polite"></p>
-            <div class="row">
-                <button class="btn-text" id="back" type="button" hidden>Back</button>
-                <button class="btn-text" id="cancel" type="button">Cancel</button>
-            </div>
+            <div class="row"><button class="btn-text" id="back" type="button" hidden>Back to the code</button></div>
         `);
+        // Restarts a part's entrance, forwards or back.
+        const slide = (element, back = false) => {
+            element.classList.remove("slide-in", "slide-back");
+            void element.offsetWidth;
+            element.classList.add(back ? "slide-back" : "slide-in");
+        };
+        // The answer is the step after the code's.
+        const setStep = (offset) => {
+            $("step").textContent = stepLabel(offset);
+            const bars = stepBars(offset);
+            [...$("bars").children].forEach((bar, i) => (bar.className = bars[i]));
+        };
         const canvas = $("code");
         const context = canvas.getContext("2d");
 
@@ -320,7 +566,7 @@ async function requestOverCamera({ kind, path, keyType, payload = new Uint8Array
             card.style.width = `${sender.fragmentCount > 1 ? available : codeWidth(modules, available)}px`;
             $("counter").textContent =
                 sender.fragmentCount > 1
-                    ? `${sender.fragmentCount} codes in a loop. Keep the phone on them until it has all ${sender.fragmentCount}.`
+                    ? `${sender.fragmentCount} codes in a loop: the code keeps changing, that's normal.`
                     : "";
         };
         let settle = null;
@@ -363,12 +609,12 @@ async function requestOverCamera({ kind, path, keyType, payload = new Uint8Array
             const open = live && (panel !== null || opening);
             $("waiting").hidden = !open;
             $("lead").textContent = open
-                ? "Hold the QR code on the phone up to the camera window."
+                ? "Hold your phone up to the camera window. It closes by itself once it has read the code."
                 : live
-                  ? "Open the camera and hold the QR code on the phone up to it."
+                  ? "A camera window opens: hold your phone up to it."
                   : touch
-                    ? "Take a photo of the QR code on the phone."
-                    : "Choose a photo of the QR code on the phone.";
+                    ? "Take a photo of the code on your phone."
+                    : "Choose a photo of the code on your phone.";
             $("camera").hidden = !live || open;
             $("photo").hidden = live;
         };
@@ -378,6 +624,8 @@ async function requestOverCamera({ kind, path, keyType, payload = new Uint8Array
             $("show").hidden = true;
             $("answer").hidden = false;
             $("back").hidden = false;
+            setStep(1);
+            slide($("answer"));
             clearInterval(timer);
             timer = null;
             syncAnswer(opening);
@@ -387,10 +635,13 @@ async function requestOverCamera({ kind, path, keyType, payload = new Uint8Array
             $("back").hidden = true;
             $("show").hidden = false;
             $("error").textContent = "";
+            setStep(0);
+            slide($("show"), true);
             start();
         };
         const showTyping = () => {
             showAnswer();
+            $("hold").hidden = true;
             $("typing").hidden = false;
             $("typed").focus();
         };
@@ -435,7 +686,10 @@ async function requestOverCamera({ kind, path, keyType, payload = new Uint8Array
             }
             if (response.status !== 0x9000) {
                 const message = phoneVerdict(response.status, keyType);
-                finish(() => reject(new Error(`NEAR Signer: ${message}`)), `The phone says: ${message}`);
+                finish(async () => {
+                    await showRefusal(response.status, message);
+                    reject(new Error(`NEAR Signer: ${message}`));
+                }, `The phone says: ${message}`);
                 return true;
             }
             finish(() => resolve({ result: response.result }));
@@ -529,85 +783,148 @@ async function requestOverCamera({ kind, path, keyType, payload = new Uint8Array
     });
 }
 
-/// Bluetooth: the request goes to the phone's Ledger Nano X emulation (ble.js) and the answer
-/// comes back the same way, with no code to scan. The browser's device chooser opens only from
-/// a click, so the screen has one button, then says what is happening. The phone's verdict (a
-/// rejection, a request it refuses) ends the request as it does with the camera; a link that
-/// failed (no phone chosen, disconnected) is said on the screen, with the button back for
-/// another try. Resolves with `{ result }`, or with `{ switchTo: "camera" }`.
+/// The Bluetooth link to the phone, kept between the requests of one flow (a sign-in with a
+/// message, a batch, an activation) while it is up, and the phone it went to, which connects
+/// again without the chooser when the link dropped. near-connect opens a new iframe for each
+/// thing the app asks, so a new flow chooses the phone again.
+let bleLink = null;
+let bleDevice = null;
+
+/// A phone with radio waves: the picture of the Bluetooth screen's steps.
+const ICON_BLUETOOTH = `<svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M7 7l10 10-5 5V2l5 5L7 17"/></svg>`;
+const ICON_PHONE = `<svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="7" y="2" width="10" height="20" rx="2.5"/><path d="M11 18h2"/></svg>`;
+
+/// Bluetooth: the request goes to the phone's Ledger Mode (ble.js) and the answer comes back the
+/// same way, with no code to scan. Two parts, one step each. First connecting: what to do on the
+/// phone and Connect over Bluetooth (the browser's device chooser opens only from a click), which
+/// a link still up from the last request skips. Then the approval on the phone, waited for
+/// here. The phone's verdict (a rejection, a request it refuses) ends the request as it does with
+/// the camera; a link that failed (no phone chosen, disconnected) is said on the first part, with
+/// the button back for another try. Resolves with `{ result }`, or with `{ switchTo: "camera" }`.
 async function requestOverBluetooth({ kind, path, keyType, payload = new Uint8Array(0), title, detail, account }) {
     return new Promise((resolve, reject) => {
+        const asking = kind === "publicKey";
         const $ = showScreen(`
-            ${header(title, `${escapeHtml(detail)}${account ? `<span class="account-id">${escapeHtml(account)}</span>` : ""}`)}
-            <p class="lead">On the iPhone, open NEAR Signer and keep it on the screen, with Bluetooth on. Then connect: the browser lists the phone as <b>NEAR Signer</b>.</p>
-            <button class="btn" id="connect" type="button">Connect over Bluetooth</button>
-            <div class="spinner small" id="busy" hidden></div>
-            <p class="progress" id="status" aria-live="polite"></p>
-            <p class="error" id="error" aria-live="polite"></p>
-            <div class="row">
+            ${topbar()}
+            <div id="connecting">
+                ${header(title, `${escapeHtml(detail)}${account ? `<span class="account-id">${escapeHtml(account)}</span>` : ""}`)}
+                <ol class="steps">
+                    <li><span class="n">${ICON_PHONE}</span><span>On your phone, open <b>NEAR Signer</b> and turn on <b>Ledger Mode</b> in Settings.</span></li>
+                    <li><span class="n">${ICON_BLUETOOTH}</span><span>Connect, then choose <b>NEAR Signer</b> in the browser's list.</span></li>
+                </ol>
+                <div class="spacer"></div>
+                <p class="progress" id="linking" aria-live="polite"></p>
+                <button class="btn" id="connect" type="button">Connect over Bluetooth</button>
                 <button class="btn-text" id="camera-instead" type="button">Use the camera instead</button>
-                <button class="btn-text" id="cancel" type="button">Cancel</button>
             </div>
+            <div id="approving" class="wait" hidden>
+                <div class="dots" aria-hidden="true"><i></i><i></i><i></i></div>
+                ${header(asking ? "Allow it on your phone" : "Approve on your phone", asking ? "If NEAR Signer asks, allow it to share the address." : "Check the details in NEAR Signer, then approve.")}
+                <p class="progress" id="sending" aria-live="polite"></p>
+            </div>
+            <p class="error" id="error" aria-live="polite"></p>
         `);
-        let link = null;
         let done = false;
-        const say = (text) => {
-            $("status").textContent = text;
+        const setStep = (offset) => {
+            $("step").textContent = stepLabel(offset);
+            const bars = stepBars(offset);
+            [...$("bars").children].forEach((bar, i) => (bar.className = bars[i]));
         };
         const dropLink = () => {
-            link?.disconnect();
-            link = null;
+            bleLink?.disconnect();
+            bleLink = null;
         };
         const finish = (callback) => {
             if (done) return;
             done = true;
-            dropLink();
+            document.removeEventListener("keydown", onKeydown);
             callback();
         };
-        $("connect").addEventListener("click", async () => {
+        const cancel = () =>
+            finish(() => {
+                // The phone's question goes away with the link.
+                dropLink();
+                reject(new Error("User cancelled"));
+            });
+        const onKeydown = (event) => {
+            if (!done && event.key === "Escape") cancel();
+        };
+        document.addEventListener("keydown", onKeydown);
+        const showConnecting = (error = "") => {
+            $("approving").hidden = true;
+            $("connecting").hidden = false;
+            $("connect").disabled = false;
+            $("linking").textContent = "";
+            $("error").textContent = error;
+            setStep(0);
+        };
+        const showApproving = () => {
+            if (!$("approving").hidden) return;
+            $("connecting").hidden = true;
+            $("approving").hidden = false;
             $("error").textContent = "";
-            $("connect").disabled = true;
-            $("busy").hidden = false;
+            setStep(1);
+            $("approving").classList.add("slide-in");
+        };
+        const send = async () => {
+            showApproving();
             try {
-                say("Choose NEAR Signer in the browser's list of devices.");
-                link = await bleConnect({ onStatus: say });
-                // Cancelled while connecting: the link that came up is not wanted.
-                if (done) {
-                    dropLink();
-                    return;
-                }
-                say(
-                    kind === "publicKey"
-                        ? "Waiting for the phone to share the address…"
-                        : "Waiting for your approval on the phone…",
-                );
-                const result = await bleRequest(link, {
+                const result = await bleRequest(bleLink, {
                     kind,
                     path,
                     keyType,
                     payload,
                     onProgress: (sent, total) => {
-                        if (total > 1) say(`Sending the request to the phone: ${sent} of ${total}…`);
+                        if (total > 1 && sent < total)
+                            $("sending").textContent = `Sending the request: ${sent} of ${total}…`;
+                        else $("sending").textContent = "";
                     },
                 });
                 finish(() => resolve({ result }));
             } catch (error) {
                 if (done) return;
-                dropLink();
                 if (error instanceof BleStatusError) {
-                    finish(() =>
-                        reject(new Error(`NEAR Signer: ${phoneVerdict(error.status, keyType)}`, { cause: error })),
-                    );
+                    const message = phoneVerdict(error.status, keyType);
+                    finish(async () => {
+                        await showRefusal(error.status, message);
+                        reject(new Error(`NEAR Signer: ${message}`, { cause: error }));
+                    });
                     return;
                 }
-                say("");
-                $("error").textContent = error.message;
-                $("connect").disabled = false;
-                $("busy").hidden = true;
+                dropLink();
+                showConnecting(error.message);
             }
+        };
+        $("connect").addEventListener("click", async () => {
+            $("error").textContent = "";
+            $("connect").disabled = true;
+            $("linking").textContent = bleDevice ? "Connecting…" : "Choose NEAR Signer in the browser's list.";
+            try {
+                try {
+                    bleLink = await bleConnect({
+                        device: bleDevice,
+                        onStatus: (text) => ($("linking").textContent = text),
+                    });
+                } catch (error) {
+                    // The phone chosen before is gone (out of range, another phone): choose again.
+                    if (!bleDevice) throw error;
+                    bleDevice = null;
+                    $("linking").textContent = "Choose NEAR Signer in the browser's list.";
+                    bleLink = await bleConnect({ onStatus: (text) => ($("linking").textContent = text) });
+                }
+                bleDevice = bleLink.device;
+            } catch (error) {
+                if (!done) showConnecting(error.message);
+                return;
+            }
+            // Cancelled while connecting: the link that came up stays for the next request.
+            if (done) return;
+            send();
         });
         $("camera-instead").addEventListener("click", () => finish(() => resolve({ switchTo: "camera" })));
-        $("cancel").addEventListener("click", () => finish(() => reject(new Error("User cancelled"))));
+        $("cancel").addEventListener("click", cancel);
+        if (bleLink?.connected()) send();
+        else bleLink = null;
     });
 }
 
@@ -743,7 +1060,7 @@ async function sendTransaction(network, signedTransaction) {
     });
 }
 
-/// Named accounts that list the key (FastNEAR's index); empty when the lookup fails. The chain
+/// Named accounts that list the key (FastNEAR's index), and whether the index answered at all. The chain
 /// lists an ML-DSA-65 key by its handle, so that is asked too when the full key gives nothing.
 async function accountsForKey(network, publicKey) {
     const keys = [publicKey];
@@ -751,16 +1068,18 @@ async function accountsForKey(network, publicKey) {
         keys.push(`ml-dsa-65-hash:${base58Encode(mlDsa65Handle(publicKeyBytes(publicKey).subarray(1)))}`);
     }
     const found = new Set();
+    let answered = false;
     for (const key of keys) {
         try {
             const response = await fetch(`${ACCOUNT_APIS[network] ?? ACCOUNT_APIS.mainnet}/v0/public_key/${key}`);
             if (!response.ok) continue;
             for (const id of (await response.json()).account_ids ?? []) found.add(id);
+            answered = true;
         } catch {
             // The index is down, or refuses the key: the next form, or none.
         }
     }
-    return [...found];
+    return { ids: [...found], answered };
 }
 
 /// What the chain says of a universal account: `missing` (never funded: it does not exist),
@@ -933,21 +1252,26 @@ async function promptForConnection(currentPath, currentKeyType) {
                 </span>
             </label>`;
         const $ = showScreen(`
-            ${header("Connect NEAR Signer", "Your iPhone keeps the keys. It shows the account's address for you to approve.")}
-            <p class="field-label" id="type-label">Account type</p>
+            ${topbar()}
+            ${header("Connect your phone", "Your phone keeps the keys. Choose the kind of account, then your phone shares its address with this site.")}
+            <p class="field-label" id="type-label">Which account?</p>
             <div class="choices" role="radiogroup" aria-labelledby="type-label">
                 ${ACCOUNT_TYPES.map(choice).join("")}
             </div>
-            <label class="field-label" for="path">Derivation path</label>
-            <input id="path" value="${escapeHtml(currentPath)}" autocomplete="off" spellcheck="false">
-            <p class="muted" style="margin:6px 0 0">Which of the phone's keys to use. Keep the default unless you know you need another.</p>
+            <details${currentPath !== DEFAULT_PATH ? " open" : ""}>
+                <summary>Advanced</summary>
+                <label class="field-label" for="path">Derivation path</label>
+                <input id="path" value="${escapeHtml(currentPath)}" autocomplete="off" spellcheck="false">
+                <p class="muted" style="margin:6px 0 0">Which of the phone's keys to use. Keep the default unless you know you need another.</p>
+            </details>
             <p class="error" id="error" aria-live="polite"></p>
+            <div class="spacer"></div>
             <button class="btn" id="next" type="button">Continue</button>
-            <button class="btn-text" id="cancel" type="button">Cancel</button>
         `);
         $("next").addEventListener("click", () => {
             try {
                 pathBytes($("path").value);
+                $("error").textContent = "";
                 const keyType = document.querySelector('input[name="account-type"]:checked')?.value ?? DEFAULT_KEY_TYPE;
                 resolve({ path: $("path").value.trim(), keyType });
             } catch (error) {
@@ -958,46 +1282,105 @@ async function promptForConnection(currentPath, currentKeyType) {
     });
 }
 
-/// `ownAccountId` is the account the key stands for on its own: the implicit account of an
-/// ed25519 key, the universal account of an ML-DSA-65 key.
-async function promptForAccount(network, publicKey, ownAccountId, named) {
+/// The account to connect, one step of the flow. The accounts the index lists for the key, and
+/// the key's own account (the implicit account of an ed25519 key, the universal account of an
+/// ML-DSA-65 key), which always exists as an address: the first is chosen already, and Continue
+/// says which account it connects. Typing an account in is the way out when the list is not the
+/// one wanted: folded away under the list, and open when the index didn't answer (`lookedUp`
+/// false), as the list may then be missing accounts.
+async function promptForAccount(network, publicKey, ownAccountId, named, lookedUp = true) {
+    await window.selector.ui.showIframe();
     return new Promise((resolve, reject) => {
-        const row = (id, note) =>
-            `<button class="account" type="button" data-account="${escapeHtml(id)}"><span class="account-name">${escapeHtml(id)}${note ? `<span class="account-note">${note}</span>` : ""}</span><span class="chevron">›</span></button>`;
-        const ownNote = isUniversalAccountId(ownAccountId)
-            ? "Quantum-safe account of this key"
-            : "Implicit account of this key";
+        const ids = [...named, ownAccountId];
+        const row = (id, i) => {
+            const note =
+                id === ownAccountId
+                    ? isUniversalAccountId(id)
+                        ? "Quantum-safe account of this key"
+                        : "Implicit account of this key"
+                    : "";
+            return `
+            <label class="choice account account-choice" for="account-${i}" data-account="${escapeHtml(id)}">
+                <input type="radio" name="account" id="account-${i}" value="${escapeHtml(id)}"${i === 0 ? " checked" : ""}>
+                <span class="choice-text"><span class="account-name">${escapeHtml(id)}</span>${note ? `<span class="choice-line account-note">${note}</span>` : ""}</span>
+            </label>`;
+        };
+        const subtitle =
+            ids.length > 1
+                ? `Your phone's key opens ${ids.length} accounts on ${escapeHtml(network)}. Pick the one to use here.`
+                : `Your phone's key opens this account on ${escapeHtml(network)}.`;
         const $ = showScreen(`
-            ${header("Choose an account", `Accounts on ${escapeHtml(network)} that hold the phone's key <span class="muted" title="${escapeHtml(publicKey)}">${escapeHtml(shortKey(publicKey))}</span>`)}
-            <div class="list" id="list">
-                ${named.map((id) => row(id)).join("")}
-                ${row(ownAccountId, ownNote)}
+            ${topbar()}
+            ${header(ids.length > 1 ? "Choose your account" : "Your account", subtitle)}
+            <div class="choices" id="list" role="radiogroup" aria-label="Accounts" style="margin-top:14px">
+                ${ids.map(row).join("")}
             </div>
-            <details${named.length === 0 ? " open" : ""}>
-                <summary>Use another account</summary>
-                <label class="field-label" for="manual">An account that has this key as a full-access key</label>
+            ${lookedUp ? "" : `<p class="muted" style="margin:10px 0 0">Your other accounts couldn't be loaded. If yours isn't listed, enter it below.</p>`}
+            <details id="other"${lookedUp ? "" : " open"}>
+                <summary>${lookedUp ? "My account isn't listed" : "Enter an account"}</summary>
+                <label class="field-label" for="manual">An account that has your phone's key as a full-access key</label>
                 <input id="manual" placeholder="${network === "testnet" ? "name.testnet" : "name.near"}" autocomplete="off" spellcheck="false">
-                <button class="btn" id="use" type="button">Use this account</button>
             </details>
             <p class="error" id="error" aria-live="polite"></p>
-            <button class="btn-text" id="cancel" type="button">Cancel</button>
+            <div class="spacer"></div>
+            <button class="btn" id="use" type="button"></button>
+            <p class="muted" style="margin:8px 0 0;text-align:center" title="${escapeHtml(publicKey)}">Phone key ${escapeHtml(shortKey(publicKey))}</p>
         `);
-        for (const button of document.querySelectorAll("button.account")) {
-            button.addEventListener("click", () => resolve(button.dataset.account));
-        }
-        $("use").addEventListener("click", async () => {
-            const accountId = $("manual").value.trim();
-            if (!accountId) return;
+        const short = (id) => (id.length > 22 ? `${id.slice(0, 8)}…${id.slice(-6)}` : id);
+        const typed = () => ($("other").open ? $("manual").value.trim() : "");
+        const chosen = () => typed() || document.querySelector('input[name="account"]:checked')?.value;
+        // Continue names the account it connects: a typed one wins over the list.
+        const sync = () => {
+            const id = chosen();
+            $("use").textContent = id ? `Continue as ${short(id)}` : "Continue";
+            $("use").disabled = !id;
+        };
+        sync();
+        $("list").addEventListener("change", () => {
+            $("other").open = false;
             $("error").textContent = "";
+            sync();
+        });
+        // Folded away again, the list's choice counts again.
+        $("other").addEventListener("toggle", () => {
+            if ($("other").open) $("manual").focus();
+            else if (listed && !document.querySelector('input[name="account"]:checked')) listed.checked = true;
+            sync();
+        });
+        // A typed account replaces the list's choice, which comes back when the field is cleared.
+        let listed = document.querySelector('input[name="account"]:checked');
+        $("manual").addEventListener("input", () => {
+            $("error").textContent = "";
+            const checked = document.querySelector('input[name="account"]:checked');
+            if (checked) listed = checked;
+            if (typed()) {
+                if (checked) checked.checked = false;
+            } else if (listed) {
+                listed.checked = true;
+            }
+            sync();
+        });
+        $("manual").addEventListener("keydown", (event) => {
+            if (event.key === "Enter") $("use").click();
+        });
+        $("use").addEventListener("click", async () => {
+            const accountId = typed();
+            if (!accountId) {
+                resolve(chosen());
+                return;
+            }
+            $("error").textContent = "";
+            $("use").disabled = true;
             try {
                 if (!(await hasFullAccessKey(network, accountId, publicKey))) {
-                    throw new Error("That key is not a full-access key of this account.");
+                    throw new Error("Your phone's key isn't a full-access key of this account.");
                 }
                 resolve(accountId);
             } catch (error) {
                 $("error").textContent = /does not exist/.test(error.message)
-                    ? `${accountId} doesn't have this key, or doesn't exist on ${network}. Add the key to the account as a full-access key first, or choose another account.`
+                    ? `${accountId} doesn't have your phone's key, or doesn't exist on ${network}. Add the key to the account as a full-access key first, or choose another account.`
                     : error.message;
+                $("use").disabled = false;
             }
         });
         $("cancel").addEventListener("click", () => reject(new Error("User cancelled")));
@@ -1011,13 +1394,18 @@ async function promptForDeposit(network, accountId) {
     await window.selector.ui.showIframe();
     return new Promise((resolve, reject) => {
         const $ = showScreen(`
-            ${header("Fund the account first", "A quantum-safe account is created by its first deposit. Its first transaction then activates it with the phone's key.")}
-            <label class="field-label" for="account">Send NEAR to this account on ${escapeHtml(network)} from any wallet or exchange (0.1 NEAR covers its storage), then check again:</label>
-            <textarea id="account" class="copyable" rows="2" readonly aria-label="The account id">${escapeHtml(accountId)}</textarea>
-            <button class="btn" id="copy" type="button">Copy the account id</button>
-            <button class="btn" id="check" type="button">I've sent it, check again</button>
+            ${topbar()}
+            ${header("Fund the account first", "A quantum-safe account is created by its first deposit. Its first transaction then activates it with your phone's key.")}
+            <ol class="steps">
+                <li><span class="n">1</span><span><b>Copy</b> the account's address below.</span></li>
+                <li><span class="n">2</span><span><b>Send NEAR</b> to it on ${escapeHtml(network)} from any wallet or exchange. 0.1 NEAR covers its storage.</span></li>
+                <li><span class="n">3</span><span>Come back and press <b>I've sent it</b>.</span></li>
+            </ol>
+            <textarea id="account" class="copyable" rows="2" readonly aria-label="The account's address" style="margin-top:14px">${escapeHtml(accountId)}</textarea>
+            <button class="btn quiet" id="copy" type="button">Copy the address</button>
             <p class="error" id="error" aria-live="polite"></p>
-            <button class="btn-text" id="cancel" type="button">Cancel</button>
+            <div class="spacer"></div>
+            <button class="btn" id="check" type="button">I've sent it</button>
         `);
         $("copy").addEventListener("click", async () => {
             $("account").select();
@@ -1072,6 +1460,7 @@ class NearSignerQRWallet {
     async connect(params) {
         const network = params?.network || "mainnet";
         const { path, keyType } = await promptForConnection(await this.getDerivationPath(), await this.getKeyType());
+        stepDone();
         const keyBytes = await requestFromPhone({
             kind: "publicKey",
             path,
@@ -1093,9 +1482,11 @@ class NearSignerQRWallet {
             );
         }
         const ownAccountId = accountIdForPublicKey(publicKey);
-        await showLoading("Looking up accounts…", `Accounts on ${network} that hold this key`);
-        const named = (await accountsForKey(network, publicKey)).filter((id) => id !== ownAccountId);
-        const accountId = await promptForAccount(network, publicKey, ownAccountId, named);
+        await showLoading("Finding your accounts…", `Accounts on ${network} that your phone's key opens`);
+        const { ids, answered } = await accountsForKey(network, publicKey);
+        const named = ids.filter((id) => id !== ownAccountId);
+        const accountId = await promptForAccount(network, publicKey, ownAccountId, named, answered);
+        stepDone();
         const accounts = [{ accountId, publicKey }];
         await window.selector.storage.set(STORAGE_ACCOUNTS, JSON.stringify(accounts));
         await window.selector.storage.set(STORAGE_PATH, path);
@@ -1186,12 +1577,17 @@ class NearSignerQRWallet {
             await waitForAccessKey(network, account.accountId, account.publicKey);
             return;
         }
+        // A deposit to wait for is a step of its own; the activation that follows, two more.
+        const unfunded = state.state === "missing";
+        if (unfunded) addSteps(1);
         while (state.state === "missing") {
             await promptForDeposit(network, account.accountId);
             await showLoading("Checking the account…");
             state = await universalAccountState(network, account.accountId);
         }
+        if (unfunded) stepDone();
         if (state.state !== "uninitialized") return;
+        addSteps(2);
         const block = await rpc(network, "block", { finality: "final" });
         const transaction = buildTransaction({
             signerId: account.accountId,
@@ -1217,10 +1613,16 @@ class NearSignerQRWallet {
         await waitForAccessKey(network, account.accountId, account.publicKey);
     }
 
+    /// Each method runs as one flow: its steps are counted across all its screens (`inFlow`).
+    /// A connection is the account type, the phone's address (two steps) and the account; the
+    /// app's key, when it asks for one, two more.
     async signIn(params) {
         try {
-            const { accounts } = await this.connect(params);
-            return accounts;
+            return await inFlow(params?.addFunctionCallKey ? 6 : 4, async () => {
+                const { accounts } = await this.connect(params);
+                await showSuccess("Connected", accounts[0].accountId);
+                return accounts;
+            });
         } finally {
             window.selector.ui.hideIframe();
         }
@@ -1228,26 +1630,33 @@ class NearSignerQRWallet {
 
     async signInAndSignMessage(params) {
         try {
-            const { accounts, path } = await this.connect(params);
-            const { message, recipient, nonce } = params.messageParams;
-            const payload = nep413Payload({ message, recipient: recipient || "", nonce: nonce || new Uint8Array(32) });
-            const signature = await this.signBytes(
-                "nep413",
-                payload,
-                path,
-                accounts[0].publicKey,
-                "Sign in",
-                "The app's sign-in message, for",
-                recipient || "the app",
-            );
-            return accounts.map((account) => ({
-                ...account,
-                signedMessage: {
-                    accountId: account.accountId,
-                    publicKey: account.publicKey,
-                    signature: bytesToBase64(signature),
-                },
-            }));
+            return await inFlow(params?.addFunctionCallKey ? 8 : 6, async () => {
+                const { accounts, path } = await this.connect(params);
+                const { message, recipient, nonce } = params.messageParams;
+                const payload = nep413Payload({
+                    message,
+                    recipient: recipient || "",
+                    nonce: nonce || new Uint8Array(32),
+                });
+                const signature = await this.signBytes(
+                    "nep413",
+                    payload,
+                    path,
+                    accounts[0].publicKey,
+                    "Sign in",
+                    "The app's sign-in message, for",
+                    recipient || "the app",
+                );
+                await showSuccess("Signed in", accounts[0].accountId);
+                return accounts.map((account) => ({
+                    ...account,
+                    signedMessage: {
+                        accountId: account.accountId,
+                        publicKey: account.publicKey,
+                        signature: bytesToBase64(signature),
+                    },
+                }));
+            });
         } finally {
             window.selector.ui.hideIframe();
         }
@@ -1263,104 +1672,129 @@ class NearSignerQRWallet {
     async signAndSendTransaction(params) {
         const [account] = await this.ensureAccounts();
         const network = params.network || "mainnet";
-        const path = await this.getDerivationPath();
-        let { nonce, blockHash } = params;
-        if (nonce == null || blockHash == null) {
-            await this.ensureActivated(network, account, path);
-            await showLoading("Preparing the transaction…");
-            const { accessKey, block } = await accessKeyAndBlock(network, account.accountId, account.publicKey);
-            nonce ??= BigInt(accessKey.nonce) + 1n;
-            blockHash ??= block.header.hash;
-        }
-        const transaction = buildTransaction({
-            signerId: account.accountId,
-            publicKey: account.publicKey,
-            nonce,
-            receiverId: params.receiverId,
-            blockHash,
-            actions: params.actions,
-        });
         try {
-            const signature = await this.signBytes(
-                "transaction",
-                transaction,
-                path,
-                account.publicKey,
-                "Sign the transaction",
-                "To",
-                params.receiverId,
-            );
-            await showLoading("Sending the transaction…");
-            return await sendTransaction(network, withSignature(transaction, signature));
+            return await inFlow(2, async () => {
+                const path = await this.getDerivationPath();
+                await this.ensureActivated(network, account, path);
+                await showLoading("Preparing the transaction…");
+                const { accessKey, block } = await accessKeyAndBlock(network, account.accountId, account.publicKey);
+                return this.signAndSend(network, account, path, {
+                    receiverId: params.receiverId,
+                    actions: params.actions,
+                    nonce: BigInt(accessKey.nonce) + 1n,
+                    blockHash: block.header.hash,
+                });
+            });
         } finally {
             window.selector.ui.hideIframe();
         }
     }
 
+    /// A batch: two steps per transaction, one flow. Each is sent before the next is shown, and
+    /// a success says which step is next.
     async signAndSendTransactions(params) {
         const [account] = await this.ensureAccounts();
         const network = params.network || "mainnet";
         try {
-            await this.ensureActivated(network, account, await this.getDerivationPath());
-        } catch (error) {
+            return await inFlow(2 * params.transactions.length, async () => {
+                const path = await this.getDerivationPath();
+                await this.ensureActivated(network, account, path);
+                await showLoading("Preparing the transactions…");
+                const { accessKey, block } = await accessKeyAndBlock(network, account.accountId, account.publicKey);
+                let nonce = BigInt(accessKey.nonce);
+                const results = [];
+                for (const [i, transaction] of params.transactions.entries()) {
+                    nonce += 1n;
+                    results.push(
+                        await this.signAndSend(
+                            network,
+                            account,
+                            path,
+                            {
+                                receiverId: transaction.receiverId,
+                                actions: transaction.actions,
+                                nonce,
+                                blockHash: block.header.hash,
+                            },
+                            params.transactions.length > 1
+                                ? `Transaction ${i + 1} of ${params.transactions.length}`
+                                : "",
+                        ),
+                    );
+                }
+                return results;
+            });
+        } finally {
             window.selector.ui.hideIframe();
-            throw error;
         }
-        const { accessKey, block } = await accessKeyAndBlock(network, account.accountId, account.publicKey);
-        let nonce = BigInt(accessKey.nonce);
-        const results = [];
-        for (const transaction of params.transactions) {
-            nonce += 1n;
-            results.push(
-                await this.signAndSendTransaction({
-                    network,
-                    receiverId: transaction.receiverId,
-                    actions: transaction.actions,
-                    nonce,
-                    blockHash: block.header.hash,
-                }),
-            );
-        }
-        return results;
+    }
+
+    /// One transaction: signed on the phone, sent, and its outcome returned.
+    async signAndSend(network, account, path, { receiverId, actions, nonce, blockHash }, label = "") {
+        const transaction = buildTransaction({
+            signerId: account.accountId,
+            publicKey: account.publicKey,
+            nonce,
+            receiverId,
+            blockHash,
+            actions,
+        });
+        const signature = await this.signBytes(
+            "transaction",
+            transaction,
+            path,
+            account.publicKey,
+            label ? `Sign the transaction (${label.replace("Transaction ", "")})` : "Sign the transaction",
+            "To",
+            receiverId,
+        );
+        await showLoading("Sending the transaction…", "Usually a few seconds");
+        const outcome = await sendTransaction(network, withSignature(transaction, signature));
+        if (!outcomeFailure(outcome, network)) await showSuccess(label ? `${label} sent` : "Sent", `To ${receiverId}`);
+        return outcome;
     }
 
     async signDelegateActions(params) {
         const [account] = await this.ensureAccounts();
         const network = params.network || "mainnet";
-        const path = await this.getDerivationPath();
-        const signedDelegateActions = [];
+        const count = params.delegateActions.length;
         try {
-            // A relayer's transaction carries the delegate action, but the account's key must
-            // be on the chain for it: an uninitialized universal account activates first.
-            await this.ensureActivated(network, account, path);
-            const { accessKey, block } = await accessKeyAndBlock(network, account.accountId, account.publicKey);
-            let nonce = BigInt(accessKey.nonce);
-            const maxBlockHeight = BigInt(block.header.height) + MAX_BLOCK_HEIGHT_INCREMENT;
-            for (const { receiverId, actions } of params.delegateActions) {
-                nonce += 1n;
-                const delegate = buildDelegateAction({
-                    senderId: account.accountId,
-                    receiverId,
-                    actions,
-                    nonce,
-                    maxBlockHeight,
-                    publicKey: account.publicKey,
-                });
-                const signature = await this.signBytes(
-                    "nep366",
-                    delegate,
-                    path,
-                    account.publicKey,
-                    "Sign the transaction",
-                    "Relayed by the app, which pays the fee. To",
-                    receiverId,
-                );
-                signedDelegateActions.push(bytesToBase64(withSignature(delegate, signature)));
-            }
+            return await inFlow(2 * count, async () => {
+                const path = await this.getDerivationPath();
+                // A relayer's transaction carries the delegate action, but the account's key must
+                // be on the chain for it: an uninitialized universal account activates first.
+                await this.ensureActivated(network, account, path);
+                const { accessKey, block } = await accessKeyAndBlock(network, account.accountId, account.publicKey);
+                let nonce = BigInt(accessKey.nonce);
+                const maxBlockHeight = BigInt(block.header.height) + MAX_BLOCK_HEIGHT_INCREMENT;
+                const signedDelegateActions = [];
+                for (const [i, { receiverId, actions }] of params.delegateActions.entries()) {
+                    nonce += 1n;
+                    const delegate = buildDelegateAction({
+                        senderId: account.accountId,
+                        receiverId,
+                        actions,
+                        nonce,
+                        maxBlockHeight,
+                        publicKey: account.publicKey,
+                    });
+                    const signature = await this.signBytes(
+                        "nep366",
+                        delegate,
+                        path,
+                        account.publicKey,
+                        count > 1 ? `Sign the transaction (${i + 1} of ${count})` : "Sign the transaction",
+                        "Relayed by the app, which pays the fee. To",
+                        receiverId,
+                    );
+                    signedDelegateActions.push(bytesToBase64(withSignature(delegate, signature)));
+                }
+                await showSuccess("Signed", "The app sends it on for you.");
+                return { signedDelegateActions };
+            });
         } finally {
             window.selector.ui.hideIframe();
         }
-        return { signedDelegateActions };
     }
 
     async signMessage(params) {
@@ -1373,16 +1807,23 @@ class NearSignerQRWallet {
             callbackUrl: params.callbackUrl,
         });
         try {
-            const signature = await this.signBytes(
-                "nep413",
-                payload,
-                path,
-                account.publicKey,
-                "Sign the message",
-                "For",
-                params.recipient || "the app",
-            );
-            return { accountId: account.accountId, publicKey: account.publicKey, signature: bytesToBase64(signature) };
+            return await inFlow(2, async () => {
+                const signature = await this.signBytes(
+                    "nep413",
+                    payload,
+                    path,
+                    account.publicKey,
+                    "Sign the message",
+                    "For",
+                    params.recipient || "the app",
+                );
+                await showSuccess("Signed", `The app has your signature as ${account.accountId}.`);
+                return {
+                    accountId: account.accountId,
+                    publicKey: account.publicKey,
+                    signature: bytesToBase64(signature),
+                };
+            });
         } finally {
             window.selector.ui.hideIframe();
         }

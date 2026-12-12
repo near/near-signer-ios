@@ -2,6 +2,13 @@ import NearSignerCore
 import SwiftUI
 import UIKit
 
+/// Deleting all history, as History's menu and Settings both ask it.
+enum HistoryDeletion {
+    static let title = "Delete all history?"
+    static let action = "Delete all history"
+    static let message = "This removes the record of past requests from this phone. It doesn't affect your accounts."
+}
+
 struct HistoryView: View {
     let model: AppModel
     @State private var search = ""
@@ -72,7 +79,7 @@ struct HistoryView: View {
             .toolbar {
                 if !model.history.isEmpty {
                     Menu {
-                        Button("Delete all history", systemImage: "trash", role: .destructive) { confirmClear = true }
+                        Button(HistoryDeletion.action, systemImage: "trash", role: .destructive) { confirmClear = true }
                     } label: {
                         // On iOS 26 and later, the toolbar's glass draws the circle.
                         if #available(iOS 26, *) {
@@ -84,12 +91,11 @@ struct HistoryView: View {
                     .accessibilityLabel("More")
                 }
             }
-            .confirmationDialog("Delete all history?", isPresented: $confirmClear, titleVisibility: .visible) {
-                Button("Delete all history", role: .destructive) { model.clearHistory() }
+            .confirmationDialog(HistoryDeletion.title, isPresented: $confirmClear, titleVisibility: .visible) {
+                Button(HistoryDeletion.action, role: .destructive) { model.clearHistory() }
             } message: {
-                Text("This removes the record of past requests from this phone. It doesn't affect your accounts.")
+                Text(HistoryDeletion.message)
             }
-            .refreshable { await model.reloadHistory() }
         }
     }
 
@@ -101,34 +107,64 @@ struct HistoryView: View {
     }
 }
 
-private struct HistoryRow: View {
+/// One history entry: also Home's "Last request".
+struct HistoryRow: View {
     let record: HistoryRecord
     let accountName: String?
+    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
 
-    private var subtitle: String {
-        [accountName ?? record.signerId, record.date.formatted(date: .omitted, time: .shortened)]
-            .compactMap { $0 }
-            .joined(separator: " · ")
-    }
+    private var account: String? { accountName ?? record.signerId }
 
     var body: some View {
-        HStack(spacing: 12) {
+        // The title gets the row's whole width; the outcome sits under it, before the account and
+        // the time. At the largest text sizes the symbol goes above the text.
+        let layout = dynamicTypeSize.isAccessibilitySize
+            ? AnyLayout(VStackLayout(alignment: .leading, spacing: 8))
+            : AnyLayout(HStackLayout(spacing: 12))
+        layout {
             SymbolBadge(symbol: record.displaySymbol,
                         tint: record.outcome == .approved ? .accentColor : .secondary,
                         size: 38)
-            VStack(alignment: .leading, spacing: 2) {
+            VStack(alignment: .leading, spacing: 4) {
                 DataText(record.title)
                     .font(.subheadline.weight(.medium))
-                    .lineLimit(2)
-                Text(subtitle)
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
-                    .lineLimit(1)
+                    .lineLimit(dynamicTypeSize.isAccessibilitySize ? 4 : 2)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                HStack(spacing: 6) {
+                    OutcomeBadge(record: record)
+                        .fixedSize()
+                    subtitle
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                }
             }
-            Spacer(minLength: 8)
-            OutcomeBadge(record: record)
         }
         .padding(.vertical, 2)
+    }
+
+    /// The account and the time. A long account name is shortened in the middle; the time is
+    /// always shown whole. At the largest text sizes, one goes under the other.
+    @ViewBuilder
+    private var subtitle: some View {
+        let time = Text(record.date.formatted(date: .omitted, time: .shortened))
+        if let account {
+            let layout = dynamicTypeSize.isAccessibilitySize
+                ? AnyLayout(VStackLayout(alignment: .leading, spacing: 2))
+                : AnyLayout(HStackLayout(spacing: 4))
+            layout {
+                Text(account)
+                    .lineLimit(1)
+                    .truncationMode(.middle)
+                if !dynamicTypeSize.isAccessibilitySize {
+                    Text("·")
+                        .accessibilityHidden(true)
+                }
+                time
+                    .fixedSize()
+            }
+        } else {
+            time
+        }
     }
 }
 
@@ -276,9 +312,17 @@ struct HistoryDetailView: View {
                     }
                 }
 
-                Button("Delete from history", role: .destructive) { confirmDelete = true }
-                    .frame(maxWidth: .infinity)
-                    .card()
+                // The whole card takes the tap, not only the words.
+                Button(role: .destructive) {
+                    confirmDelete = true
+                } label: {
+                    Text("Delete from history")
+                        .frame(maxWidth: .infinity)
+                        .card()
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .foregroundStyle(.red)
             }
             .padding()
         }
