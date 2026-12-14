@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.1.1](https://github.com/near/near-signer-ios/compare/near-signer-qr-v0.1.0...near-signer-qr-v0.1.1) - 2026-12-14
+
+### Added
+
+- quantum-safe keys, guided camera flow and updated dependencies ([#19](https://github.com/near/near-signer-ios/pull/19))
+
 ## [0.1.0](https://github.com/near/near-signer-ios/releases/tag/near-signer-qr-v0.1.0) - 2026-11-09
 
 ### Added
