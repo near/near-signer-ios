@@ -106,13 +106,17 @@ private struct GuideStep: View {
     let number: Int
     let title: String
     let text: String
+    /// The size of `.body` and of the number's circle, which grow with the text size setting.
+    @ScaledMetric(relativeTo: .body) private var fontSize: CGFloat = 17
+    @ScaledMetric(relativeTo: .subheadline) private var circle: CGFloat = RowColumns.symbol
 
     var body: some View {
-        HStack(alignment: .top, spacing: 14) {
+        HStack(alignment: .firstLineCenter, spacing: RowColumns.spacing) {
             StepNumber(number: number)
             VStack(alignment: .leading, spacing: 3) {
                 Text(title)
                     .font(.body.weight(.semibold))
+                    .firstLineCenter(fontSize: fontSize)
                 Text(text)
                     .font(.subheadline)
                     .foregroundStyle(.secondary)
@@ -120,5 +124,6 @@ private struct GuideStep: View {
             }
         }
         .padding(.vertical, 4)
+        .rowSeparator(after: circle)
     }
 }

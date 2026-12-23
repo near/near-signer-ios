@@ -170,7 +170,14 @@ private struct AccountDetailContent: View {
                     Button(role: .destructive) {
                         confirmRemove = true
                     } label: {
-                        Label("Remove from list", systemImage: "minus.circle")
+                        // The icon too: a list would draw it in the app's green.
+                        Label {
+                            Text("Remove from list")
+                        } icon: {
+                            Image(systemName: "minus.circle")
+                                .foregroundStyle(Palette.criticalText)
+                        }
+                        .foregroundStyle(Palette.criticalText)
                     }
                 }
             } footer: {
@@ -409,11 +416,11 @@ struct AccountTypeOption: View {
 
     var body: some View {
         Button(action: action) {
-            HStack(alignment: .center, spacing: 14) {
+            HStack(alignment: .center, spacing: RowColumns.spacing) {
                 Image(systemName: symbol)
                     .font(.title3)
                     .foregroundStyle(enabled ? Color.accentColor : Color.secondary)
-                    .frame(width: 36, height: 36)
+                    .frame(width: RowColumns.tile, height: RowColumns.tile)
                     .background((enabled ? Color.accentColor : Color.secondary).opacity(0.14), in: Circle())
                 VStack(alignment: .leading, spacing: 3) {
                     HStack(spacing: 8) {
@@ -440,6 +447,7 @@ struct AccountTypeOption: View {
                     .foregroundStyle(selected ? Color.accentColor : Color.secondary.opacity(0.5))
             }
             .padding(.vertical, 4)
+            .rowSeparator(after: RowColumns.tile)
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)

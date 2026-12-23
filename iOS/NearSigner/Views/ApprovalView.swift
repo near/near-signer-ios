@@ -295,7 +295,7 @@ private struct TechnicalDetails: View {
                 .font(.footnote)
                 .foregroundStyle(.secondary)
                 .frame(maxWidth: .infinity, alignment: .leading)
-                .padding(.horizontal, 4)
+                .padding(.horizontal, 16)
         }
     }
 }

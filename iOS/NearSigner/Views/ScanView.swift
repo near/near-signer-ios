@@ -189,7 +189,8 @@ private struct ScanningView: View {
                 ProgressCard(progress: progress, speed: speed)
             } else {
                 VStack(alignment: .leading, spacing: 6) {
-                    Label("Point your phone at the code on your computer", systemImage: "qrcode.viewfinder")
+                    // No symbol: the viewfinder is right above, and both lines start at one edge.
+                    Text("Point your phone at the code on your computer")
                         .font(.headline)
                         .fixedSize(horizontal: false, vertical: true)
                     if !dynamicTypeSize.isAccessibilitySize {

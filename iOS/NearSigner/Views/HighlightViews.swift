@@ -95,7 +95,7 @@ private struct AmountLine: View {
     }
 
     var body: some View {
-        HStack(alignment: .top, spacing: 12) {
+        HStack(alignment: .firstLineCenter, spacing: 12) {
             TokenIcon(amount: amount, size: 42)
             VStack(alignment: .leading, spacing: 2) {
                 TokenAmountText(amount: amount)
@@ -282,6 +282,7 @@ struct TokenAmountText: View {
                 Text(amount.raw.description)
                     .font(.system(size: scaledSize * 0.7, weight: .bold, design: .rounded))
                     .tracking(scaledSize * 0.7 * TokenAmountText.tracking)
+                    .firstLineCenter(fontSize: scaledSize * 0.7)
                     .fixedSize(horizontal: false, vertical: true)
                 DataText("units of \(amount.symbol)")
                     .font(.footnote)
@@ -311,6 +312,7 @@ struct TokenAmountText: View {
         Text(amount.formatted)
             .font(.system(size: scaledSize * factor, weight: .bold, design: .rounded))
             .tracking(scaledSize * factor * TokenAmountText.tracking)
+            .firstLineCenter(fontSize: scaledSize * factor)
     }
 
     private func unit(_ factor: CGFloat) -> some View {
@@ -624,14 +626,18 @@ private struct VoteText: View {
         }
     }
 
+    /// The size of `.largeTitle`, which grows with the text size setting.
+    @ScaledMetric(relativeTo: .largeTitle) private var fontSize: CGFloat = 34
+
     var body: some View {
-        HStack(alignment: .firstTextBaseline, spacing: 10) {
+        HStack(alignment: .firstLineCenter, spacing: 10) {
             Image(systemName: symbol)
                 .font(.title2)
                 .accessibilityHidden(true)
             DataText(vote)
                 .font(.largeTitle.bold())
                 .fixedSize(horizontal: false, vertical: true)
+                .firstLineCenter(fontSize: fontSize)
         }
     }
 }

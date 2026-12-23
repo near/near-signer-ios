@@ -190,35 +190,22 @@ struct SecurityView: View {
         List {
             Section {
                 ForEach(model.securityItems) { item in
-                    HStack(alignment: .top, spacing: 12) {
-                        Image(systemName: item.done ? "checkmark.circle.fill" : "exclamationmark.circle.fill")
-                            .font(.title3)
-                            .foregroundStyle(item.done ? Color.accentColor : Color.orange)
-                            .accessibilityHidden(true)
-                        VStack(alignment: .leading, spacing: 2) {
-                            Text(item.title)
-                                .font(.body.weight(.semibold))
-                            Text(item.detail)
-                                .font(.footnote)
-                                .foregroundStyle(.secondary)
-                        }
-                    }
-                    .padding(.vertical, 2)
-                    // VoiceOver says what the mark shows.
-                    .accessibilityElement(children: .combine)
-                    .accessibilityValue(item.done ? "Done" : "Not done")
+                    ChecklistRow(symbol: item.done ? "checkmark.circle.fill" : "exclamationmark.circle.fill",
+                                 tint: item.done ? .accentColor : .orange, title: item.title, text: item.detail)
+                        // VoiceOver says what the mark shows.
+                        .accessibilityValue(item.done ? "Done" : "Not done")
                 }
             } footer: {
                 Text("Bluetooth keeps working in Airplane Mode. NEAR Signer never needs the internet. Turning off the iPhone passcode or erasing the iPhone destroys the keys on this phone: keep every recovery phrase. Deleting the app doesn't remove them; use Remove all wallets from this phone.")
             }
 
             Section {
-                TipRow(symbol: "lock.shield", title: "Turn on Lockdown Mode",
-                       text: "Settings › Privacy & Security › Lockdown Mode.")
-                TipRow(symbol: "icloud.slash", title: "Keep the phone to itself",
-                       text: "Sign out of iCloud and remove apps you don't need.")
-                TipRow(symbol: "hand.raised", title: "Use Guided Access",
-                       text: "Keeps NEAR Signer on screen. Settings › Accessibility › Guided Access.")
+                ChecklistRow(symbol: "lock.shield", title: "Turn on Lockdown Mode",
+                             text: "Settings › Privacy & Security › Lockdown Mode.")
+                ChecklistRow(symbol: "icloud.slash", title: "Keep the phone to itself",
+                             text: "Sign out of iCloud and remove apps you don't need.")
+                ChecklistRow(symbol: "hand.raised", title: "Use Guided Access",
+                             text: "Keeps NEAR Signer on screen. Settings › Accessibility › Guided Access.")
             } header: {
                 Text("For a Dedicated Signing Phone")
             }
@@ -228,21 +215,34 @@ struct SecurityView: View {
     }
 }
 
-private struct TipRow: View {
+/// A symbol level with the title, and what to do under it: the same in both of Security's lists.
+private struct ChecklistRow: View {
     let symbol: String
+    var tint: Color = .accentColor
     let title: String
     let text: String
+    /// The size of `.body`, and the symbol's column, which grow with the text size setting.
+    @ScaledMetric(relativeTo: .body) private var fontSize: CGFloat = 17
+    @ScaledMetric(relativeTo: .title3) private var column: CGFloat = RowColumns.symbol
 
     var body: some View {
-        Label {
+        HStack(alignment: .firstLineCenter, spacing: RowColumns.spacing) {
+            Image(systemName: symbol)
+                .font(.title3)
+                .foregroundStyle(tint)
+                .frame(width: column)
+                .accessibilityHidden(true)
             VStack(alignment: .leading, spacing: 2) {
                 Text(title)
+                    .font(.body.weight(.semibold))
+                    .firstLineCenter(fontSize: fontSize)
                 Text(text)
                     .font(.footnote)
                     .foregroundStyle(.secondary)
             }
-        } icon: {
-            Image(systemName: symbol)
         }
+        .padding(.vertical, 2)
+        .rowSeparator(after: column)
+        .accessibilityElement(children: .combine)
     }
 }

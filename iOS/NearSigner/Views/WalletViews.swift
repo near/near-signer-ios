@@ -62,6 +62,7 @@ struct WalletListView: View {
                         .buttonStyle(.borderless)
                         .accessibilityLabel("Options for \(wallet.name)")
                     }
+                    .rowSeparator(after: RowColumns.tile)
                 }
             } footer: {
                 Text("Computers connect to the selected wallet. Each recovery phrase, private key or phone-only key is a separate wallet.")
@@ -72,6 +73,7 @@ struct WalletListView: View {
                     AddWalletView(model: model, onFinished: { leave() })
                 } label: {
                     Label("Add wallet", systemImage: "plus.circle.fill")
+                        .labelStyle(.tileRow)
                 }
             }
         }
@@ -143,11 +145,11 @@ struct WalletRow: View {
     }
 
     var body: some View {
-        HStack(spacing: 12) {
+        HStack(spacing: RowColumns.spacing) {
             Image(systemName: symbol)
                 .font(.title3)
                 .foregroundStyle(Color.accentColor)
-                .frame(width: 40, height: 40)
+                .frame(width: RowColumns.tile, height: RowColumns.tile)
                 .background(Color.accentColor.opacity(0.14), in: Circle())
                 .accessibilityHidden(true)
             // Inside a button's label text centers by default; a wrapped subtitle must stay left.

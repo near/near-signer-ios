@@ -143,7 +143,7 @@ struct UndoBar: View {
                 .padding(.vertical, 6)
                 // The label color turned around: dark on a light page, light on a dark one.
                 .background(Color(uiColor: .label), in: RoundedRectangle(cornerRadius: 20, style: .continuous))
-                .padding(.horizontal, 12)
+                .padding(.horizontal, 16)
                 .padding(.vertical, 8)
                 .transition(reduceMotion ? .opacity : .move(edge: .bottom).combined(with: .opacity))
             }
@@ -165,11 +165,11 @@ struct HistoryRow: View {
         // the time. At the largest text sizes the symbol goes above the text.
         let layout = dynamicTypeSize.isAccessibilitySize
             ? AnyLayout(VStackLayout(alignment: .leading, spacing: 8))
-            : AnyLayout(HStackLayout(spacing: 12))
+            : AnyLayout(HStackLayout(spacing: RowColumns.spacing))
         layout {
             SymbolBadge(symbol: record.displaySymbol,
                         tint: record.outcome == .approved ? .accentColor : .secondary,
-                        size: 38)
+                        size: RowColumns.tile)
             VStack(alignment: .leading, spacing: 4) {
                 DataText(record.title)
                     .font(.subheadline.weight(.medium))
@@ -188,6 +188,7 @@ struct HistoryRow: View {
             }
         }
         .padding(.vertical, 2)
+        .rowSeparator(after: dynamicTypeSize.isAccessibilitySize ? nil : RowColumns.tile)
     }
 
     /// The account and the time. A long account name is shortened in the middle; the time is
@@ -281,26 +282,26 @@ struct HistoryDetailView: View {
 
                 VStack(spacing: 12) {
                     if let account = model.accountLabel(for: record) {
-                        DetailRow(label: "Account", value: account)
+                        CardRow(label: "Account", value: account)
                         Divider()
                     }
                     if let signer = record.signerId {
-                        DetailRow(label: "From", value: signer)
+                        CardRow(label: "From", value: signer)
                         Divider()
                     }
                     // A transfer's recipient and a DAO are in the sentence; this is the contract, if
                     // there is one.
                     if let receiver = record.receiverId, !isInSentence(receiver, display) {
-                        DetailRow(label: record.kind == .message ? "App" : display?.recipientId == nil ? "To" : "Contract",
-                                  value: receiver)
+                        CardRow(label: record.kind == .message ? "App" : display?.recipientId == nil ? "To" : "Contract",
+                                value: receiver)
                         Divider()
                     }
                     // With a summary, the network is in "What You Saw".
                     if display?.highlight == nil, let network = record.network {
-                        DetailRow(label: "Network", value: network.capitalized)
+                        CardRow(label: "Network", value: network.capitalized)
                         Divider()
                     }
-                    DetailRow(label: "Received by", value: record.transport)
+                    CardRow(label: "Received by", value: record.transport)
                 }
                 .card()
 
@@ -324,7 +325,7 @@ struct HistoryDetailView: View {
                         if display.highlight != nil {
                             // The sentence above says the rest.
                             RequestFacts(display: display) {
-                                DetailRow(label: "Request", value: record.kind.label)
+                                CardRow(label: "Request", value: record.kind.label)
                             }
                         }
                         if case let .dao(action)? = display.highlight {
@@ -369,7 +370,7 @@ struct HistoryDetailView: View {
                         .font(.footnote)
                         .foregroundStyle(.secondary)
                         .frame(maxWidth: .infinity, alignment: .leading)
-                        .padding(.horizontal, 4)
+                        .padding(.horizontal, 16)
                 }
 
                 // This phone is meant to stay offline, so the link goes to another device as a QR code.
@@ -391,7 +392,7 @@ struct HistoryDetailView: View {
                             .font(.footnote)
                             .foregroundStyle(.secondary)
                             .frame(maxWidth: .infinity, alignment: .leading)
-                            .padding(.horizontal, 4)
+                            .padding(.horizontal, 16)
                     }
                 }
 
@@ -420,23 +421,6 @@ struct HistoryDetailView: View {
     }
 }
 
-/// A label and its value on one line; touch and hold to copy the value.
-private struct DetailRow: View {
-    let label: String
-    let value: String
-
-    var body: some View {
-        HStack(alignment: .firstTextBaseline) {
-            Text(label)
-            Spacer(minLength: 12)
-            DataText(value)
-                .foregroundStyle(.secondary)
-                .multilineTextAlignment(.trailing)
-                .valueMenu(value, title: label)
-        }
-    }
-}
-
 /// Cards under a heading, like a grouped list's section.
 private struct DetailGroup<Content: View>: View {
     let title: String
@@ -452,7 +436,7 @@ private struct DetailGroup<Content: View>: View {
             Text(title)
                 .font(.subheadline.weight(.semibold))
                 .foregroundStyle(.secondary)
-                .padding(.horizontal, 4)
+                .padding(.horizontal, 16)
             content
         }
     }

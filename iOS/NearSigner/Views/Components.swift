@@ -37,6 +37,64 @@ extension View {
     }
 }
 
+// MARK: - Rows
+
+/// The columns of a row with a symbol: the same on every screen, so text lines up down a page.
+enum RowColumns {
+    /// Beside a tile or a badge, which marks what the row is about.
+    static let tile: CGFloat = 40
+    /// Beside a plain symbol, where the system's own rows have their text.
+    static let symbol: CGFloat = 28
+    static let spacing: CGFloat = 12
+}
+
+/// A plain row in a list of rows with tiles: its symbol stands in the middle of their column.
+struct TileRowLabelStyle: LabelStyle {
+    func makeBody(configuration: Configuration) -> some View {
+        HStack(spacing: RowColumns.spacing) {
+            configuration.icon
+                .font(.title3)
+                .foregroundStyle(.tint)
+                .frame(minWidth: RowColumns.tile)
+            configuration.title
+        }
+        .rowSeparator(after: RowColumns.tile)
+    }
+}
+
+extension LabelStyle where Self == TileRowLabelStyle {
+    static var tileRow: TileRowLabelStyle { TileRowLabelStyle() }
+}
+
+extension View {
+    /// The line under a list row starts at the row's text, `column` points and the usual space
+    /// in. Left alone, it starts at the first text it finds, which can be the number in a tile.
+    /// With no column (a row that stacks at the largest text sizes) it starts at the edge.
+    func rowSeparator(after column: CGFloat?) -> some View {
+        alignmentGuide(.listRowSeparatorLeading) { dimensions in
+            dimensions[.leading] + (column.map { $0 + RowColumns.spacing } ?? 0)
+        }
+    }
+}
+
+extension VerticalAlignment {
+    private enum FirstLineCenter: AlignmentID {
+        static func defaultValue(in context: ViewDimensions) -> CGFloat { context[VerticalAlignment.center] }
+    }
+
+    /// The middle of the capitals and figures in the first line, where a symbol beside it looks
+    /// level. The text says where that is with `firstLineCenter(fontSize:)`; anything else uses
+    /// its own middle.
+    static let firstLineCenter = VerticalAlignment(FirstLineCenter.self)
+}
+
+extension View {
+    /// See `VerticalAlignment.firstLineCenter`. In the system font a capital is 0.705 of the size.
+    func firstLineCenter(fontSize: CGFloat) -> some View {
+        alignmentGuide(.firstLineCenter) { $0[.firstTextBaseline] - fontSize * 0.705 / 2 }
+    }
+}
+
 // MARK: - Liquid Glass
 
 // On iOS 26 and later, controls that float above the content use Liquid Glass, as system bars
@@ -893,7 +951,7 @@ enum QRCode {
 /// Number in a circle, for step-by-step instructions. The circle grows with the text size.
 struct StepNumber: View {
     let number: Int
-    @ScaledMetric(relativeTo: .subheadline) private var size: CGFloat = 28
+    @ScaledMetric(relativeTo: .subheadline) private var size: CGFloat = RowColumns.symbol
 
     var body: some View {
         Text(String(number))

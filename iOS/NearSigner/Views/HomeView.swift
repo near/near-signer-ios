@@ -81,6 +81,7 @@ struct HomeView: View {
                             sheet = .addAccount
                         } label: {
                             Label("Add account", systemImage: "plus.circle.fill")
+                                .labelStyle(.tileRow)
                         }
                     }
                 } header: {
@@ -129,6 +130,7 @@ struct HomeView: View {
                         }
                     } label: {
                         Label("Simulate a request", systemImage: "wand.and.stars")
+                            .labelStyle(.tileRow)
                     }
                 } footer: {
                     Text("Debug builds only.")
@@ -216,7 +218,8 @@ extension HomeView {
             HeaderButton(title: "Settings", symbol: "gearshape") { path.append(Screen.settings) }
         }
         .dynamicTypeSize(...DynamicTypeSize.accessibility1)
-        .padding(.horizontal, 20)
+        // Where the system puts a large title, so it doesn't shift on the way to History.
+        .padding(.horizontal, 16)
         .padding(.vertical, 8)
     }
 
@@ -279,11 +282,11 @@ struct SecurityReminderRow: View {
     let stepsLeft: Int
 
     var body: some View {
-        HStack(spacing: 12) {
+        HStack(spacing: RowColumns.spacing) {
             Image(systemName: "exclamationmark.shield.fill")
                 .font(.title3)
                 .foregroundStyle(.orange)
-                .frame(width: 32)
+                .frame(minWidth: RowColumns.tile)
                 .accessibilityHidden(true)
             VStack(alignment: .leading, spacing: 2) {
                 Text("Finish securing your wallet")
@@ -368,10 +371,10 @@ struct ConnectionCard: View {
     let enableBluetooth: () -> Void
 
     var body: some View {
-        HStack(alignment: .top, spacing: 14) {
+        HStack(alignment: .top, spacing: RowColumns.spacing) {
             ConnectionIcon(state: state)
-                .font(.title2)
-                .frame(width: 48, height: 48)
+                .font(.title3)
+                .frame(width: RowColumns.tile, height: RowColumns.tile)
                 .background(state.tint.opacity(0.14), in: Circle())
             VStack(alignment: .leading, spacing: 4) {
                 Text(state.title)
@@ -424,8 +427,8 @@ struct ScanPanel: View {
     let scan: () -> Void
 
     static let radius: CGFloat = 32
-    /// The page's margin beside the panel.
-    static let margin: CGFloat = 12
+    /// The page's margin beside the panel, the same as beside the cards above it.
+    static let margin: CGFloat = 16
 
     var body: some View {
         VStack(spacing: isCompact ? 4 : 14) {
@@ -538,7 +541,7 @@ struct LastResultRow: View {
                     words
                 }
             } else {
-                HStack(spacing: 12) {
+                HStack(spacing: RowColumns.spacing) {
                     symbol
                     words
                     Spacer(minLength: 0)
@@ -553,7 +556,7 @@ struct LastResultRow: View {
         Image(systemName: record.outcome.symbol)
             .font(.title2)
             .foregroundStyle(record.outcome.color)
-            .frame(width: 32)
+            .frame(minWidth: stacks ? nil : RowColumns.tile)
     }
 
     private var words: some View {
@@ -599,30 +602,28 @@ struct AccountRow: View {
     private var stacks: Bool { dynamicTypeSize.isAccessibilitySize }
 
     var body: some View {
-        let row = stacks ? AnyLayout(VStackLayout(alignment: .leading, spacing: 8)) : AnyLayout(HStackLayout(spacing: 12))
-        let line = stacks ? AnyLayout(VStackLayout(alignment: .leading, spacing: 2)) : AnyLayout(HStackLayout(spacing: 4))
+        let row = stacks ? AnyLayout(VStackLayout(alignment: .leading, spacing: 8)) : AnyLayout(HStackLayout(spacing: RowColumns.spacing))
         row {
             AccountAvatar(account: account)
             VStack(alignment: .leading, spacing: 2) {
                 // The NEAR name when there is one: it's what websites and other people see.
                 DataText(account.accountId ?? account.name)
                     .font(.body.weight(.semibold))
-                    .lineLimit(stacks ? nil : 1)
+                    .lineLimit(stacks ? nil : 2)
                     .truncationMode(.middle)
-                // The kind first, so a renamed account still says what it is.
-                line {
-                    Text(account.keyType == .mlDsa65 ? "Quantum-safe" : "Classic")
-                    if !stacks {
+                // On one line when it fits; otherwise the second part goes under the first.
+                ViewThatFits(in: .horizontal) {
+                    HStack(spacing: 4) {
+                        kind.fixedSize()
                         Text("·")
                             .accessibilityHidden(true)
+                        detail.fixedSize()
                     }
-                    if account.accountId != nil {
-                        Text(account.name)
+                    VStack(alignment: .leading, spacing: 2) {
+                        kind
+                        detail
                             .lineLimit(stacks ? nil : 1)
                             .truncationMode(.middle)
-                    } else {
-                        Text(account.shortAddress)
-                            .monospaced()
                     }
                 }
                 .font(.footnote)
@@ -630,5 +631,15 @@ struct AccountRow: View {
             }
         }
         .padding(.vertical, 2)
+        .rowSeparator(after: stacks ? nil : RowColumns.tile)
+    }
+
+    /// Before the rest, so a renamed account still says what it is.
+    private var kind: some View {
+        Text(account.keyType == .mlDsa65 ? "Quantum-safe" : "Classic")
+    }
+
+    private var detail: Text {
+        account.accountId != nil ? Text(account.name) : Text(account.shortAddress).monospaced()
     }
 }
