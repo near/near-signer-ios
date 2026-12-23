@@ -27,9 +27,9 @@ public struct HistoryRecord: Codable, Identifiable, Equatable, Sendable {
     public var title: String
     public var signerId: String?
     public var receiverId: String?
-    /// Who the tokens went to, for a transfer or a withdrawal: with tokens, `receiverId` is the
-    /// token's contract. Absent in records written by older versions.
-    public var recipientId: String?
+    /// Every account the request moved tokens to (`RequestDisplay.recipients`): with tokens,
+    /// `receiverId` is the token's contract. Absent in records written by older versions.
+    public var recipients: [String]?
     public var network: String?
     /// NEAR transaction hash (base58) for transactions, or the signed digest otherwise.
     public var hash: String?
@@ -67,7 +67,7 @@ public struct HistoryRecord: Codable, Identifiable, Equatable, Sendable {
         failureReason: String? = nil,
         symbol: DisplaySymbol? = nil,
         payloadSize: Int? = nil,
-        recipientId: String? = nil,
+        recipients: [String]? = nil,
         cameraSession: UInt32? = nil
     ) {
         self.id = id
@@ -87,7 +87,7 @@ public struct HistoryRecord: Codable, Identifiable, Equatable, Sendable {
         self.failureReason = failureReason
         self.symbol = symbol
         self.payloadSize = payloadSize ?? payload.count
-        self.recipientId = recipientId
+        self.recipients = recipients
         self.cameraSession = cameraSession
     }
 
@@ -101,11 +101,11 @@ public struct HistoryRecord: Codable, Identifiable, Equatable, Sendable {
         return result.map { OpticalResponse(sessionId: cameraSession, status: .ok, result: $0) }
     }
 
-    /// The transfer's recipient, read from the payload when the record is too old to name it.
-    var transferRecipient: String? {
-        if let recipientId { return recipientId }
-        guard symbol == .send || symbol == .withdraw, !payload.isEmpty else { return nil }
-        return PreparedRequest(record: self)?.display.recipientId
+    /// `recipients`, read from the payload when the record is too old to name them.
+    var transferRecipients: [String] {
+        if let recipients { return recipients }
+        guard [.send, .withdraw, .deposit, .multiple].contains(symbol), !payload.isEmpty else { return [] }
+        return PreparedRequest(record: self)?.display.recipients ?? []
     }
 }
 
@@ -113,7 +113,7 @@ extension Sequence where Element == HistoryRecord {
     /// Whether an approved transfer to `recipient` is among these. Rejected and failed requests
     /// don't count: a computer can send those at will, and must not make a stranger look familiar.
     public func hasApprovedTransfer(to recipient: String) -> Bool {
-        contains { $0.outcome == .approved && $0.transferRecipient == recipient }
+        contains { $0.outcome == .approved && $0.transferRecipients.contains(recipient) }
     }
 }
 

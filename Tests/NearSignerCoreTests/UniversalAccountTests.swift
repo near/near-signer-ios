@@ -310,7 +310,7 @@ final class UniversalAccountTests: XCTestCase {
             .universalStateInit(rawStateInit: stateInit, deposit: .zero),
         ])
         XCTAssertEqual(relayed.title, "2 actions on \(patternAccountId)")
-        XCTAssertTrue(relayed.warnings.isEmpty, relayed.warnings.joined(separator: "\n"))
+        XCTAssertEqual(relayed.warnings, ["Sends 1 NEAR to \(patternAccountId)."], "the relayer pays it")
         XCTAssertTrue(relayed.text.contains("Receiver type: universal account"))
         let section = try XCTUnwrap(relayed.primarySections.first { $0.title == "Action 2 of 2: Universal state init" })
         XCTAssertTrue(section.fields.contains(DisplayField("Derived from the state init", "yes, the id matches")))

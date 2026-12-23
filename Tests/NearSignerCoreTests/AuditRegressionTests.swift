@@ -371,6 +371,66 @@ final class AuditRegressionTests: XCTestCase {
         XCTAssertFalse(shown.title.contains("Add a key to your"))
     }
 
+    /// A second call, or arguments that can't be read, must not hide that a key is added.
+    func testIntentsKeyIsSaidInABatch() throws {
+        let add = call("add_public_key", #"{"public_key":"ed25519:abc"}"#)
+        let unreadable = call("add_public_key", #"{"public_key":"ed25519:abc","public_key":"ed25519:def"}"#)
+        for actions in [[add, add], [add, call("noop", "{}")], [call("noop", "{}"), unreadable], [unreadable]] {
+            XCTAssertEqual(try display(receiver: "intents.near", actions).notices.count, 1)
+            let relayed = DelegateAction(senderId: "alice.near", receiverId: "intents.near", actions: actions, nonce: 1,
+                                         maxBlockHeight: 100, publicKey: .ed25519(key))
+            XCTAssertEqual(try PreparedRequest(kind: .nep366, payload: relayed.borsh).display.notices.count, 1)
+        }
+    }
+
+    /// A large transfer behind many calls is in a warning on top, and the total leads the actions.
+    func testTransferBehindManyCallsIsInSight() throws {
+        let amount = U128(decimal: "500000000000000000000000000")!
+        let one = U128(decimal: "1000000000000000000000000")!
+        let actions = (0..<12).map { call("claim", #"{"n":\#($0)}"#, deposit: one) } + [.transfer(deposit: amount)]
+        let relayed = DelegateAction(senderId: "alice.near", receiverId: "app-claim.near", actions: actions, nonce: 1,
+                                     maxBlockHeight: 100, publicKey: .ed25519(key))
+        for shown in try [display(receiver: "app-claim.near", actions), PreparedRequest(kind: .nep366, payload: relayed.borsh).display] {
+            XCTAssertEqual(shown.warnings.first, "Sends 500 NEAR to app-claim.near.")
+            XCTAssertEqual(shown.actionsFirst.first?.fields, [DisplayField("Total attached NEAR", "512 NEAR", style: .amount)])
+            XCTAssertEqual(shown.actionsFirst.flatMap(\.fields).count, shown.primarySections.flatMap(\.fields).count, "nothing is dropped")
+            XCTAssertEqual(shown.recipients, ["app-claim.near"])
+        }
+    }
+
+    /// Whoever ends up with the tokens is checked against the history, not only a single recipient.
+    func testEveryRecipientIsChecked() throws {
+        func deposit(_ msg: String) throws -> [String] {
+            try display(receiver: usdc, [call("ft_transfer_call", #"{"receiver_id":"intents.near","amount":"5","msg":"\#(msg)"}"#)]).recipients
+        }
+        XCTAssertEqual(try deposit("evil.near"), ["evil.near"])
+        XCTAssertEqual(try deposit(#"{\"receiver_id\":\"evil.near\"}"#), ["evil.near"])
+        XCTAssertEqual(try deposit(""), [], "credited to the signer")
+        XCTAssertEqual(try deposit("alice.near"), [])
+
+        let batch = try display(receiver: usdc, ["bob.near", "evil.near", "bob.near"].map {
+            call("ft_transfer", #"{"receiver_id":"\#($0)","amount":"5"}"#)
+        })
+        XCTAssertEqual(batch.recipients, ["bob.near", "evil.near"])
+        XCTAssertEqual(batch.actionsFirst.first?.title, "Action 1 of 3: Function call", "1 yoctoNEAR confirmations are no total worth leading with")
+        let signed = try intents("""
+            {"signer_id":"alice.near","deadline":"2026-10-12T15:00:00Z","intents":[
+             {"intent":"transfer","receiver_id":"evil.near","tokens":{"nep141:wrap.near":"1","nep141:\(usdc)":"2"}},
+             {"intent":"ft_withdraw","token":"\(usdc)","receiver_id":"bob.near","amount":"1"}]}
+            """)
+        XCTAssertEqual(signed.recipients, ["evil.near", "bob.near"])
+
+        // One the sentence doesn't name is named by the notice, and a long list stays short.
+        XCTAssertNil(batch.newRecipientNotice([]))
+        XCTAssertTrue(batch.newRecipientNotice(["evil.near"])?.hasPrefix("New recipient: evil.near. ") == true)
+        XCTAssertTrue(batch.newRecipientNotice(["a.near", "b.near", "c.near", "d.near", "e.near"])?
+            .hasPrefix("New recipients: a.near, b.near, c.near and 2 more. ") == true)
+
+        // Approving one makes every account in it known.
+        let record = HistoryRecord(kind: .transaction, outcome: .approved, transport: "t", path: "p", title: "", recipients: batch.recipients)
+        XCTAssertTrue([record].hasApprovedTransfer(to: "evil.near"))
+    }
+
     func testMoreInvisibleCharactersAreEscaped() {
         for scalar in ["\u{3164}", "\u{115F}", "\u{FE0F}", "\u{2800}", "\u{00A0}", "\u{2007}", "\u{3000}", "\u{E0041}"] {
             XCTAssertTrue(NearFormat.visible("a\(scalar)b").contains("\\u{"), "\(scalar.unicodeScalars.first!.value)")

@@ -161,7 +161,7 @@ final class AppsTests: XCTestCase {
         XCTAssertEqual(withdraw.title, "Withdraw 2.5 USDt from NEAR Intents to alice.near")
         let addKey = try display(receiver: "intents.near", [call("add_public_key", #"{"public_key":"ed25519:3t4F"}"#)])
         XCTAssertEqual(addKey.title, "Add a key to your NEAR Intents account")
-        XCTAssertFalse(addKey.warnings.isEmpty)
+        XCTAssertFalse(addKey.notices.isEmpty)
     }
 
     /// Every place that shows JSON lays it out the same way; anything else is shown exactly as sent.
@@ -283,7 +283,7 @@ final class AppsTests: XCTestCase {
             """)
         XCTAssertEqual(several.title, "Sign 2 intents for NEAR Intents")
         XCTAssertNil(several.highlight)
-        XCTAssertTrue(several.warnings.contains { $0.contains("full control") })
+        XCTAssertTrue(several.notices.contains { $0.contains("The new key") })
 
         // No intents: the app checks that you control the account.
         let signIn = try sign(#"{"signer_id":"frol.near","deadline":"2026-10-15T01:00:00Z","intents":[]}"#)

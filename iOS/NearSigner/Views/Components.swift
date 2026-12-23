@@ -428,6 +428,24 @@ struct WarningCard: View {
     }
 }
 
+/// Worth knowing about a request that is part of everyday use: plain text, no color of a warning.
+struct NoticeText: View {
+    let text: String
+
+    var body: some View {
+        Label {
+            DataText(text).fixedSize(horizontal: false, vertical: true)
+        } icon: {
+            Image(systemName: "info.circle")
+        }
+        .font(.subheadline)
+        .foregroundStyle(.secondary)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(text)
+    }
+}
+
 /// What the request could cost, in white on red above everything else on the screen.
 struct CriticalRiskCard: View {
     let risks: [CriticalRisk]

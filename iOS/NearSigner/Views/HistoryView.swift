@@ -322,6 +322,9 @@ struct HistoryDetailView: View {
                         ForEach(display.otherWarnings, id: \.self) { warning in
                             WarningCard(text: warning)
                         }
+                        ForEach(display.notices, id: \.self) { notice in
+                            NoticeText(text: notice)
+                        }
                         if display.highlight != nil {
                             // The sentence above says the rest.
                             RequestFacts(display: display) {

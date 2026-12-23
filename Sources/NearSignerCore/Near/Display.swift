@@ -11,6 +11,10 @@ public struct RequestDisplay: Equatable, Sendable {
     /// What could cost the whole account. Each one also has its line in `warnings`.
     public var criticalRisks: [CriticalRisk]
     public var warnings: [String]
+    /// Worth knowing, but part of a normal request: shown calmly, under what the request does.
+    public var notices: [String]
+    /// Every account the request moves tokens to, for the "New recipient" notice.
+    public var recipients: [String]
     public var sections: [DisplaySection]
     /// Summary of a recognized operation (token transfer, swap, DAO action) for a dedicated card.
     public var highlight: Highlight?
@@ -23,7 +27,10 @@ public struct RequestDisplay: Equatable, Sendable {
 
     public init(title: String, symbol: DisplaySymbol = .multiple, network: String? = nil,
                 warnings: [String] = [], sections: [DisplaySection] = [], highlight: Highlight? = nil,
-                extras: [DisplayField] = [], isRelayed: Bool = false, criticalRisks: [CriticalRisk] = []) {
+                extras: [DisplayField] = [], isRelayed: Bool = false, criticalRisks: [CriticalRisk] = [],
+                notices: [String] = [], recipients: [String] = []) {
+        self.notices = notices
+        self.recipients = recipients
         self.criticalRisks = criticalRisks
         self.title = title
         self.symbol = symbol
@@ -41,13 +48,21 @@ public struct RequestDisplay: Equatable, Sendable {
     public var primarySections: [DisplaySection] { sections.filter { !$0.isTechnical } }
 
     /// `primarySections` with what the actions do before who signs and where, which the screen
-    /// already says above them: a new key is in sight without scrolling.
+    /// already says above them: a new key is in sight without scrolling. What a batch attaches in
+    /// total stays on top, since the action that takes it can be far down.
     public var actionsFirst: [DisplaySection] {
         let sections = primarySections
         guard sections.count > 1, let overview = sections.first,
               overview.title == "Transaction" || overview.title == "Relayed transaction" else { return sections }
-        return Array(sections.dropFirst()) + [overview]
+        var last = overview
+        var first: [DisplaySection] = []
+        if sections.count > 2, let index = last.fields.firstIndex(where: { $0.label == RequestDisplay.totalLabel && $0.style == .amount }) {
+            first = [DisplaySection(title: "In total", fields: [last.fields.remove(at: index)])]
+        }
+        return first + Array(sections.dropFirst()) + [last]
     }
+
+    static let totalLabel = "Total attached NEAR"
 
     /// Hashes, nonces and paths: shown on demand.
     public var technicalSections: [DisplaySection] { sections.filter(\.isTechnical) }
@@ -63,13 +78,29 @@ public struct RequestDisplay: Equatable, Sendable {
             highlight: highlight?.sanitized(),
             extras: extras.map { DisplayField(NearFormat.visible($0.label), NearFormat.visible($0.value), style: $0.style) },
             isRelayed: isRelayed,
-            criticalRisks: criticalRisks.map { $0.sanitized() })
+            criticalRisks: criticalRisks.map { $0.sanitized() },
+            notices: notices.map { NearFormat.visible($0) },
+            recipients: recipients.map { NearFormat.visible($0) })
     }
 
-    /// Who gets the tokens of a transfer or a withdrawal, as the screen shows it.
+    /// Who gets the tokens of a transfer or a withdrawal, as the sentence names it.
     public var recipientId: String? {
         guard case let .tokenMove(move)? = highlight else { return nil }
         return move.recipient
+    }
+
+    /// Asks to check the accounts among `recipients` that the phone knows nothing about. One the
+    /// sentence doesn't name is named here; a host decides how many there are, so three at most.
+    public func newRecipientNotice(_ new: [String]) -> String? {
+        guard let first = new.first else { return nil }
+        if case let .tokenMove(move)? = highlight, new.count == 1, move.counterparty == first {
+            return "New recipient: this phone's history has no earlier transfer to this account. Check every letter."
+        }
+        let names = new.prefix(3).map { NearFormat.shortAccountId($0) }.joined(separator: ", ")
+        let more = new.count > 3 ? " and \(new.count - 3) more" : ""
+        return new.count == 1
+            ? "New recipient: \(names). This phone's history has no earlier transfer to this account. Check every letter."
+            : "New recipients: \(names)\(more). This phone's history has no earlier transfer to these accounts. Check every letter."
     }
 
     /// The warnings `criticalRisks` doesn't already restate.
@@ -83,6 +114,7 @@ public struct RequestDisplay: Equatable, Sendable {
         if isRelayed { lines.append("  (relayed: \(RequestDisplay.relayedExplanation))") }
         for risk in criticalRisks { lines.append("  !! \(risk.headline). \(risk.explanation)") }
         for warning in otherWarnings { lines.append("  ! \(warning)") }
+        for notice in notices { lines.append("  i \(notice)") }
         for section in sections {
             lines.append("")
             lines.append("[\(section.title)]")
@@ -443,6 +475,8 @@ public enum NearFormat {
 public enum RequestRenderer {
     public static func render(transaction tx: Transaction, hash: Data) -> RequestDisplay {
         let risks = CriticalRisk.find(in: tx.actions, receiverId: tx.receiverId)
+        let notices = Recognizers.notices(for: tx.actions, receiverId: tx.receiverId)
+        let recipients = Recognizers.recipients(of: tx.actions, signerId: tx.signerId, receiverId: tx.receiverId)
         var warnings: [String] = []
         var overview: [DisplayField] = [
             DisplayField("From (signer)", tx.signerId, style: .monospace),
@@ -457,11 +491,11 @@ public enum RequestRenderer {
         }
         let total = totalDeposit(tx.actions)
         if !total.isZero {
-            overview.append(DisplayField("Total attached NEAR", NearFormat.near(total), style: total > U128(1) ? .amount : .text))
+            overview.append(totalField(total, actionCount: tx.actions.count))
         }
 
         var sections = [DisplaySection(title: "Transaction", fields: overview)]
-        var depositWarnings: [String] = []
+        var depositWarnings = transferWarning(tx.actions, receiverId: tx.receiverId)
         var renderedActions: [RenderedAction] = []
         for (index, action) in tx.actions.enumerated() {
             let rendered = render(action: action, signerId: tx.signerId, receiverId: tx.receiverId,
@@ -495,15 +529,18 @@ public enum RequestRenderer {
                                   sections: recognizedSections(recognized, from: tx.signerId, network: network,
                                                                total: totalDeposit(tx.actions), generic: sections),
                                   highlight: recognized.highlight, extras: recognized.extras,
-                                  criticalRisks: recognized.criticalRisks + risks)
+                                  criticalRisks: risks, notices: notices, recipients: recipients)
         }
         return RequestDisplay(title: title(for: tx.actions, signerId: tx.signerId, receiverId: tx.receiverId),
                               symbol: symbol(for: tx.actions), network: network,
-                              warnings: unique(depositWarnings + warnings), sections: sections, criticalRisks: risks)
+                              warnings: unique(depositWarnings + warnings), sections: sections, criticalRisks: risks,
+                              notices: notices, recipients: recipients)
     }
 
     public static func render(delegateAction action: DelegateAction, digest: Data) -> RequestDisplay {
         let risks = CriticalRisk.find(in: action.actions, receiverId: action.receiverId)
+        let notices = Recognizers.notices(for: action.actions, receiverId: action.receiverId)
+        let recipients = Recognizers.recipients(of: action.actions, signerId: action.senderId, receiverId: action.receiverId)
         // That a relayer submits it is how meta-transactions work, not a risk: the expiry block is
         // in the details.
         var warnings: [String] = []
@@ -520,10 +557,10 @@ public enum RequestRenderer {
         }
         let total = totalDeposit(action.actions)
         if !total.isZero {
-            overview.append(DisplayField("Total attached NEAR", NearFormat.near(total), style: total > U128(1) ? .amount : .text))
+            overview.append(totalField(total, actionCount: action.actions.count))
         }
         var sections = [DisplaySection(title: "Relayed transaction", fields: overview)]
-        var depositWarnings: [String] = []
+        var depositWarnings = transferWarning(action.actions, receiverId: action.receiverId)
         for (index, inner) in action.actions.enumerated() {
             let rendered = render(action: inner, signerId: action.senderId, receiverId: action.receiverId,
                                   signingKey: action.publicKey)
@@ -545,19 +582,20 @@ public enum RequestRenderer {
                                   sections: recognizedSections(recognized, from: action.senderId, network: network,
                                                                total: totalDeposit(action.actions), generic: sections),
                                   highlight: recognized.highlight, extras: recognized.extras, isRelayed: true,
-                                  criticalRisks: recognized.criticalRisks + risks)
+                                  criticalRisks: risks, notices: notices, recipients: recipients)
         }
         return RequestDisplay(
             title: title(for: action.actions, signerId: action.senderId, receiverId: action.receiverId),
             symbol: symbol(for: action.actions), network: network,
-            warnings: unique(depositWarnings + warnings), sections: sections, isRelayed: true, criticalRisks: risks)
+            warnings: unique(depositWarnings + warnings), sections: sections, isRelayed: true, criticalRisks: risks,
+            notices: notices, recipients: recipients)
     }
 
     public static func render(message payload: NEP413Payload, digest: Data) -> RequestDisplay {
         if let recognized = Recognizers.intentsMessage(payload, digest: digest) {
             return RequestDisplay(title: recognized.title, symbol: recognized.symbol, warnings: unique(recognized.warnings),
                                   sections: recognized.sections, highlight: recognized.highlight,
-                                  criticalRisks: recognized.criticalRisks)
+                                  notices: recognized.notices, recipients: recognized.recipients)
         }
         var fields = [
             DisplayField("Recipient (app)", payload.recipient, style: .monospace),
@@ -607,7 +645,7 @@ public enum RequestRenderer {
         var sections = recognized.sections
         // Everything the request attaches stays in plain sight, whatever the summary says.
         if total > U128(1), !recognized.showsTotal, !sections.isEmpty {
-            sections[0].fields.append(DisplayField("Total attached NEAR", NearFormat.near(total), style: .amount))
+            sections[0].fields.append(DisplayField(RequestDisplay.totalLabel, NearFormat.near(total), style: .amount))
         }
         var result = sections + [DisplaySection(title: "Account", fields: overview, isTechnical: true)]
         for var section in generic.dropFirst() where !(recognized.coversActions && !section.isTechnical) {
@@ -615,6 +653,18 @@ public enum RequestRenderer {
             result.append(section)
         }
         return result
+    }
+
+    /// Large only when it is more than a 1 yoctoNEAR confirmation for each action.
+    static func totalField(_ total: U128, actionCount: Int) -> DisplayField {
+        DisplayField(RequestDisplay.totalLabel, NearFormat.near(total), style: total > U128(UInt64(actionCount)) ? .amount : .text)
+    }
+
+    /// What the plain transfers of a batch send, said once and before the calls' deposits: a host
+    /// decides how many actions stand before them. A single transfer has a summary instead.
+    static func transferWarning(_ actions: [Action], receiverId: String) -> [String] {
+        let total = totalDeposit(actions.filter { if case .transfer = $0 { return true } else { return false } })
+        return total > U128(1) ? ["Sends \(NearFormat.near(total)) to \(receiverId)."] : []
     }
 
     // MARK: Actions
@@ -745,8 +795,8 @@ public enum RequestRenderer {
             return RenderedAction(
                 name: "Deploy global contract",
                 fields: summary.fields
-                    + [DisplayField("Referenced by", mode == .codeHash ? "code hash (immutable)" : "account id (\(receiverId), upgradable)")],
-                warnings: ["Publishes global contract code; storage is paid by burning NEAR from \(signerId)."] + summary.warnings)
+                    + [DisplayField("Storage fee", "about \(NearFormat.near(globalContractFee(size: code.count))), burned"),
+                       DisplayField("Referenced by", mode == .codeHash ? "code hash (immutable)" : "account id (\(receiverId), upgradable)")])
 
         case let .useGlobalContract(identifier):
             return RenderedAction(
@@ -797,6 +847,13 @@ public enum RequestRenderer {
             return universalStateInit(raw, deposit: deposit, signerId: signerId, receiverId: receiverId,
                                       signingKey: signingKey)
         }
+    }
+
+    /// Global contract code costs 1 NEAR per 10 kB, burned.
+    static func globalContractFee(size: Int) -> U128 {
+        let step: UInt64 = 10_000_000_000
+        return U128(UInt64(size)).multipliedAndAdded(multiplier: step, addend: 0)?
+            .multipliedAndAdded(multiplier: step, addend: 0) ?? .zero
     }
 
     /// A universal state init decides which account the action creates: the id is the hash of

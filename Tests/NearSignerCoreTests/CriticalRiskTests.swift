@@ -63,14 +63,27 @@ final class CriticalRiskTests: XCTestCase {
         XCTAssertFalse(try display("alice.near", [fullAccess, .createAccount]).criticalRisks.isEmpty)
     }
 
-    func testIntentsKeyIsCritical() throws {
+    /// Signing in to near.com adds a key: a calm remark, no red card, no hold, no warning.
+    func testIntentsKeyIsOnlyANotice() throws {
         let add = FunctionCallAction(methodName: "add_public_key", args: Data(#"{"public_key":"ed25519:abc"}"#.utf8), gas: 1, deposit: U128(1))
-        let shown = try display("intents.near", [.functionCall(add)])
-        XCTAssertEqual(shown.criticalRisks.map(\.headline), ["This gives someone full control of your NEAR Intents balances"])
-        XCTAssertTrue(shown.otherWarnings.isEmpty)
         let message = #"{"signer_id":"alice.near","deadline":"2030-01-01T00:00:00Z","intents":[{"intent":"add_public_key","public_key":"ed25519:abc"}]}"#
         let payload = NEP413Payload(message: message, nonce: Data(count: 32), recipient: "intents.near", callbackUrl: nil)
-        XCTAssertEqual(RequestRenderer.render(message: payload, digest: Data()).criticalRisks.count, 1)
+        for shown in try [display("intents.near", [.functionCall(add)]), RequestRenderer.render(message: payload, digest: Data())] {
+            XCTAssertTrue(shown.criticalRisks.isEmpty)
+            XCTAssertTrue(shown.warnings.isEmpty)
+            XCTAssertEqual(shown.notices, ["The new key can use your NEAR Intents balance. Apps such as near.com add one when you sign in."])
+            XCTAssertTrue(shown.text.contains("  i The new key"))
+        }
+        XCTAssertTrue(try display("app.near", [.functionCall(add)]).notices.isEmpty)
+    }
+
+    /// Publishing shared code risks nothing but its fee, which is a plain fact: 1 NEAR per 10 kB.
+    func testGlobalContractHasNoWarning() throws {
+        for mode in [GlobalContractDeployMode.codeHash, .accountId] {
+            let shown = try display("alice.near", [.deployGlobalContract(code: Data(count: 25_000), mode: mode)])
+            XCTAssertTrue(shown.criticalRisks.isEmpty && shown.warnings.isEmpty && shown.notices.isEmpty)
+            XCTAssertTrue(shown.primarySections.flatMap(\.fields).contains(DisplayField("Storage fee", "about 2.5 NEAR, burned")))
+        }
     }
 
     // MARK: Recipients in the history
@@ -89,7 +102,7 @@ final class CriticalRiskTests: XCTestCase {
 
     func testKnownRecipients() throws {
         let sent = try record(usdc, [tokens(to: "bob.near")])
-        XCTAssertEqual(sent.recipientId, "bob.near", "the person, not the token's contract")
+        XCTAssertEqual(sent.recipients, ["bob.near"], "the person, not the token's contract")
         XCTAssertTrue([sent].hasApprovedTransfer(to: "bob.near"))
         XCTAssertFalse([sent].hasApprovedTransfer(to: usdc))
         XCTAssertFalse([sent].hasApprovedTransfer(to: "b0b.near"))
@@ -97,9 +110,9 @@ final class CriticalRiskTests: XCTestCase {
         XCTAssertFalse(try [record(usdc, [tokens(to: "eve.near")], outcome: .rejected)].hasApprovedTransfer(to: "eve.near"))
         // Records from before the field are read from their bytes.
         var old = sent
-        old.recipientId = nil
+        old.recipients = nil
         let decoded = try JSONDecoder().decode(HistoryRecord.self, from: JSONEncoder().encode(old))
-        XCTAssertNil(decoded.recipientId)
+        XCTAssertNil(decoded.recipients)
         XCTAssertTrue([decoded].hasApprovedTransfer(to: "bob.near"))
     }
 

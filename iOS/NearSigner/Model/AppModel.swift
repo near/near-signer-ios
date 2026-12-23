@@ -36,9 +36,9 @@ final class AppModel {
 
     // Approval
     var pendingRequest: ApprovalRequest?
-    /// The pending request sends tokens to an account that isn't on this phone and that no approved
-    /// transfer in the history went to. Worked out once: old records are decoded for it.
-    private(set) var pendingRecipientIsNew = false
+    /// Names the accounts the pending request sends tokens to that aren't on this phone and that no
+    /// approved transfer in the history went to. Worked out once: old records are decoded for it.
+    private(set) var pendingRecipientNotice: String?
     /// When the pending request is rejected by itself (`approvalTimeout` after it was shown).
     private(set) var pendingDeadline: Date?
     /// A large request that is still arriving (shown with progress and a Cancel button).
@@ -669,9 +669,9 @@ final class AppModel {
         }
         if let current = pendingRequest { resolve(current.id, approved: false) }
         continuations[request.id] = continuation
-        pendingRecipientIsNew = request.display.recipientId.map {
+        pendingRecipientNotice = request.display.newRecipientNotice(request.display.recipients.filter {
             ownAccountLabel(for: $0) == nil && !history.hasApprovedTransfer(to: $0)
-        } ?? false
+        })
         pendingRequest = request
         pendingDeadline = Date().addingTimeInterval(TimeInterval(AppModel.approvalTimeout.components.seconds))
         // The warning is kept for a request that carries one, so it still means something. For the

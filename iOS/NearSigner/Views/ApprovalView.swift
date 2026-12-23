@@ -44,9 +44,11 @@ struct ApprovalView: View {
                         WarningCard(text: warning)
                     }
                     RequestSentence(display: request.display, title: headline, ownAccount: model.ownAccountLabel(for:))
-                    if model.pendingRecipientIsNew {
-                        WarningCard(text: "New recipient: this phone's history has no earlier transfer to this account. Check every letter.",
-                                    isNotice: true)
+                    if let notice = model.pendingRecipientNotice {
+                        WarningCard(text: notice, isNotice: true)
+                    }
+                    ForEach(request.display.notices, id: \.self) { notice in
+                        NoticeText(text: notice)
                     }
                     if request.display.isRelayed {
                         RelayedBadge()

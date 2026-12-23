@@ -78,6 +78,9 @@ public struct TokenMove: Equatable, Sendable {
         case .deposit, .wrap, .unwrap: return nil
         }
     }
+
+    /// The account a deposit is credited to: the signer's own, or one the request names.
+    var credited: String? { kind == .deposit ? counterparty : nil }
 }
 
 /// A NEAR Intents trade: tokens given for tokens received.
@@ -128,7 +131,9 @@ struct Recognized {
     var highlight: Highlight?
     var sections: [DisplaySection]
     var warnings: [String] = []
-    var criticalRisks: [CriticalRisk] = []
+    var notices: [String] = []
+    /// Who gets the tokens of a signed message's intents.
+    var recipients: [String] = []
     /// The sections already show every NEAR the request attaches (a plain transfer).
     var showsTotal = false
     /// The sections already show every field of the actions, so the per-action rendering is
@@ -647,9 +652,38 @@ enum Recognizers {
             symbol: add ? .addKey : .deleteKey,
             sections: [DisplaySection(title: venue, fields: [
                 DisplayField(add ? "New key" : "Key", publicKey, style: .monospace),
-            ])],
-            warnings: add ? [CriticalRisk.intentsKey(venue: venue).warning] : [],
-            criticalRisks: add ? [CriticalRisk.intentsKey(venue: venue)] : [])
+            ])])
+    }
+
+    /// Apps such as near.com add a key when you sign in, so this is a remark and not a warning.
+    static func intentsKeyNotice(venue: String) -> String {
+        "The new key can use your \(venue) balance. Apps such as near.com add one when you sign in."
+    }
+
+    /// The same remark for a transaction, wherever the call is in it and whether or not its
+    /// arguments can be read.
+    static func notices(for actions: [Action], receiverId: String) -> [String] {
+        guard let venue = intentsVenue(receiverId) else { return [] }
+        let addsKey = actions.contains { action in
+            if case let .functionCall(call) = action { return call.methodName == "add_public_key" }
+            return false
+        }
+        return addsKey ? [intentsKeyNotice(venue: venue)] : []
+    }
+
+    /// Every account the actions move tokens to, each one once, also in a batch without a summary.
+    /// The signer isn't among those credited by a deposit or paid by a batch.
+    static func recipients(of actions: [Action], signerId: String, receiverId: String) -> [String] {
+        let whole = recognize(actions: actions, signerId: signerId, receiverId: receiverId)
+        let parts = whole.map { [$0] } ?? actions.compactMap { recognize(actions: [$0], signerId: signerId, receiverId: receiverId) }
+        var result: [String] = []
+        for part in parts {
+            guard case let .tokenMove(move)? = part.highlight, let account = move.recipient ?? move.credited,
+                  !result.contains(account) else { continue }
+            if account == signerId, whole == nil || move.kind == .deposit { continue }
+            result.append(account)
+        }
+        return result
     }
 
     // MARK: NEAR Intents (signed messages)
@@ -661,7 +695,8 @@ enum Recognizers {
         let deadline = message["deadline"] as? String
 
         var sections: [DisplaySection] = []
-        var criticalRisks: [CriticalRisk] = []
+        var notices: [String] = []
+        var recipients: [String] = []
         var warnings: [String] = []
         var amounts: [TokenAmount] = []
         var single: (title: String, symbol: DisplaySymbol, highlight: Highlight?)?
@@ -707,6 +742,7 @@ enum Recognizers {
                     tokens.append(TokenAmount(raw: raw, tokenId: tokenId))
                 }
                 amounts += tokens
+                if !recipients.contains(receiver) { recipients.append(receiver) }
                 fields.append(DisplayField("Recipient", receiver, style: .monospace))
                 fields += tokens.map { DisplayField("Amount", $0.text, style: .amount) }
                 let msg = intent["msg"] as? String
@@ -735,6 +771,7 @@ enum Recognizers {
                 }
                 let amount = TokenAmount(raw: raw, tokenId: tokenId)
                 amounts.append(amount)
+                if !recipients.contains(receiver) { recipients.append(receiver) }
                 fields.append(DisplayField("Amount", amount.text, style: .amount))
                 fields.append(DisplayField("Recipient", receiver, style: .monospace))
                 if let deposit = intent["storage_deposit"] {
@@ -760,9 +797,7 @@ enum Recognizers {
                 title = add ? "Add a key to your \(venue) account" : "Remove a key from your \(venue) account"
                 symbol = add ? .addKey : .deleteKey
                 if add {
-                    let risk = CriticalRisk.intentsKey(venue: venue)
-                    warnings.append(risk.warning)
-                    if !criticalRisks.contains(risk) { criticalRisks.append(risk) }
+                    notices = [intentsKeyNotice(venue: venue)]
                 }
             default:
                 known = Set(intent.keys)
@@ -812,7 +847,8 @@ enum Recognizers {
             highlight: single?.highlight,
             sections: [overview] + sections + [details],
             warnings: warnings,
-            criticalRisks: criticalRisks)
+            notices: notices,
+            recipients: recipients)
     }
 
     // MARK: Helpers

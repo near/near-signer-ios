@@ -556,6 +556,6 @@ public struct PreparedRequest: Sendable {
             publicKey: publicKey.map(keyText),
             signature: signature.map(signatureText),
             payload: keepPayload ? payload : Data(), failureReason: failureReason, symbol: display.symbol,
-            payloadSize: payload.count, recipientId: display.recipientId)
+            payloadSize: payload.count, recipients: display.recipients)
     }
 }

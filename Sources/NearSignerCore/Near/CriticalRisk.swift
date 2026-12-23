@@ -66,13 +66,6 @@ public struct CriticalRisk: Equatable, Sendable {
                 : "Replaces the contract code of \(account). Compare the code hash with the one you expect.")
     }
 
-    static func intentsKey(venue: String) -> CriticalRisk {
-        CriticalRisk(
-            headline: "This gives someone full control of your \(venue) balances",
-            explanation: "Whoever holds the new key could withdraw everything you have there.",
-            warning: "The new key gets full control of your \(venue) balances.")
-    }
-
     func sanitized() -> CriticalRisk {
         CriticalRisk(headline: NearFormat.visible(headline), explanation: NearFormat.visible(explanation),
                      warning: NearFormat.visible(warning))
