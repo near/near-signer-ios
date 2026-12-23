@@ -9,6 +9,12 @@ enum HistoryDeletion {
     static let message = "This removes the record of past requests from this phone. It doesn't affect your accounts."
 }
 
+/// Opens a history entry. Account rows navigate by plain UUID.
+struct RecordLink: Hashable {
+    let id: UUID
+}
+
+/// Pushed from Home, which knows how to open its entries.
 struct HistoryView: View {
     let model: AppModel
     @State private var search = ""
@@ -46,56 +52,50 @@ struct HistoryView: View {
     }
 
     var body: some View {
-        NavigationStack {
-            List {
-                ForEach(days) { day in
-                    Section(HistoryView.title(for: day.date)) {
-                        ForEach(day.records) { record in
-                            NavigationLink(value: record.id) {
-                                HistoryRow(record: record, accountName: model.accountLabel(for: record))
-                            }
+        List {
+            ForEach(days) { day in
+                Section(HistoryView.title(for: day.date)) {
+                    ForEach(day.records) { record in
+                        NavigationLink(value: RecordLink(id: record.id)) {
+                            HistoryRow(record: record, accountName: model.accountLabel(for: record))
                         }
-                        .onDelete { offsets in
-                            for index in offsets { model.deleteHistory(day.records[index]) }
-                        }
+                    }
+                    .onDelete { offsets in
+                        for index in offsets { model.deleteHistory(day.records[index]) }
                     }
                 }
             }
-            .overlay {
-                if model.history.isEmpty {
-                    ContentUnavailableView("No activity yet", systemImage: "clock",
-                                           description: Text("Requests from your computer appear here, whether you approve them or not."))
-                } else if filtered.isEmpty {
-                    ContentUnavailableView.search(text: search)
-                }
+        }
+        .overlay {
+            if model.history.isEmpty {
+                ContentUnavailableView("No activity yet", systemImage: "clock",
+                                       description: Text("Requests from your computer appear here, whether you approve them or not."))
+            } else if filtered.isEmpty {
+                ContentUnavailableView.search(text: search)
             }
-            .searchable(text: $search, prompt: "Search activity")
-            .navigationTitle("History")
-            .navigationDestination(for: UUID.self) { id in
-                if let record = model.history.first(where: { $0.id == id }) {
-                    HistoryDetailView(model: model, record: record)
-                }
-            }
-            .toolbar {
-                if !model.history.isEmpty {
-                    Menu {
-                        Button(HistoryDeletion.action, systemImage: "trash", role: .destructive) { confirmClear = true }
-                    } label: {
-                        // On iOS 26 and later, the toolbar's glass draws the circle.
-                        if #available(iOS 26, *) {
-                            Image(systemName: "ellipsis")
-                        } else {
-                            Image(systemName: "ellipsis.circle")
-                        }
+        }
+        .safeAreaInset(edge: .bottom, spacing: 0) { UndoBar(model: model) }
+        .searchable(text: $search, prompt: "Search activity")
+        .navigationTitle("History")
+        .toolbar {
+            if !model.history.isEmpty {
+                Menu {
+                    Button(HistoryDeletion.action, systemImage: "trash", role: .destructive) { confirmClear = true }
+                } label: {
+                    // On iOS 26 and later, the toolbar's glass draws the circle.
+                    if #available(iOS 26, *) {
+                        Image(systemName: "ellipsis")
+                    } else {
+                        Image(systemName: "ellipsis.circle")
                     }
-                    .accessibilityLabel("More")
                 }
+                .accessibilityLabel("More")
             }
-            .confirmationDialog(HistoryDeletion.title, isPresented: $confirmClear, titleVisibility: .visible) {
-                Button(HistoryDeletion.action, role: .destructive) { model.clearHistory() }
-            } message: {
-                Text(HistoryDeletion.message)
-            }
+        }
+        .confirmationDialog(HistoryDeletion.title, isPresented: $confirmClear, titleVisibility: .visible) {
+            Button(HistoryDeletion.action, role: .destructive) { model.clearHistory() }
+        } message: {
+            Text(HistoryDeletion.message)
         }
     }
 
@@ -107,7 +107,52 @@ struct HistoryView: View {
     }
 }
 
-/// One history entry: also Home's "Last request".
+/// "Entry deleted", with Undo, above the bottom edge for a few seconds. Deleting one entry is a
+/// slip to take back, not a question to answer first. Nothing while there is nothing to undo.
+struct UndoBar: View {
+    let model: AppModel
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
+
+    var body: some View {
+        ZStack {
+            if model.deletedRecord != nil {
+                let layout = dynamicTypeSize.isAccessibilitySize
+                    ? AnyLayout(VStackLayout(alignment: .leading, spacing: 0))
+                    : AnyLayout(HStackLayout(spacing: 12))
+                layout {
+                    Text("Entry deleted")
+                        .foregroundStyle(Color(uiColor: .systemBackground))
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                    Button {
+                        withSignerAnimation(reduceMotion) { model.undoDelete() }
+                    } label: {
+                        Text("Undo")
+                            .fontWeight(.bold)
+                            .foregroundStyle(Color(uiColor: .systemBackground))
+                            .underline()
+                            .padding(.horizontal, dynamicTypeSize.isAccessibilitySize ? 0 : 12)
+                            .frame(minWidth: 44, minHeight: 44)
+                            .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                }
+                .font(.body)
+                .padding(.leading, 20)
+                .padding(.trailing, 8)
+                .padding(.vertical, 6)
+                // The label color turned around: dark on a light page, light on a dark one.
+                .background(Color(uiColor: .label), in: RoundedRectangle(cornerRadius: 20, style: .continuous))
+                .padding(.horizontal, 12)
+                .padding(.vertical, 8)
+                .transition(reduceMotion ? .opacity : .move(edge: .bottom).combined(with: .opacity))
+            }
+        }
+        .animation(reduceMotion ? .easeInOut(duration: 0.15) : .signer, value: model.deletedRecord?.id)
+    }
+}
+
+/// One history entry: also in Home's "Recent requests".
 struct HistoryRow: View {
     let record: HistoryRecord
     let accountName: String?
@@ -130,7 +175,10 @@ struct HistoryRow: View {
                     .font(.subheadline.weight(.medium))
                     .lineLimit(dynamicTypeSize.isAccessibilitySize ? 4 : 2)
                     .frame(maxWidth: .infinity, alignment: .leading)
-                HStack(spacing: 6) {
+                let line = dynamicTypeSize.isAccessibilitySize
+                    ? AnyLayout(VStackLayout(alignment: .leading, spacing: 4))
+                    : AnyLayout(HStackLayout(spacing: 6))
+                line {
                     OutcomeBadge(record: record)
                         .fixedSize()
                     subtitle
@@ -143,7 +191,7 @@ struct HistoryRow: View {
     }
 
     /// The account and the time. A long account name is shortened in the middle; the time is
-    /// always shown whole. At the largest text sizes, one goes under the other.
+    /// always shown whole. At the largest text sizes, one goes under the other and the name wraps.
     @ViewBuilder
     private var subtitle: some View {
         let time = Text(record.date.formatted(date: .omitted, time: .shortened))
@@ -153,7 +201,7 @@ struct HistoryRow: View {
                 : AnyLayout(HStackLayout(spacing: 4))
             layout {
                 Text(account)
-                    .lineLimit(1)
+                    .lineLimit(dynamicTypeSize.isAccessibilitySize ? nil : 1)
                     .truncationMode(.middle)
                 if !dynamicTypeSize.isAccessibilitySize {
                     Text("·")
@@ -172,11 +220,16 @@ struct HistoryDetailView: View {
     let model: AppModel
     let record: HistoryRecord
     @Environment(\.dismiss) private var dismiss
-    @State private var confirmDelete = false
+    @State private var answer: OpticalResponse?
 
     private var explorerLink: String? {
         guard record.kind == .transaction, record.outcome == .approved, let hash = record.hash else { return nil }
         return (record.network == "testnet" ? "https://testnet.nearblocks.io/txns/" : "https://nearblocks.io/txns/") + hash
+    }
+
+    private func isInSentence(_ accountId: String, _ display: RequestDisplay?) -> Bool {
+        if case let .dao(action)? = display?.highlight { return accountId == action.dao }
+        return accountId == display?.recipientId
     }
 
     private var technicalFields: [DisplayField] {
@@ -187,7 +240,6 @@ struct HistoryDetailView: View {
         if let signature = record.signature { fields.append(DisplayField("Signature", signature, style: .monospace)) }
         if let publicKey = record.publicKey { fields.append(DisplayField("Public key", publicKey, style: .monospace)) }
         fields.append(DisplayField("Derivation path", record.path, style: .monospace))
-        fields.append(DisplayField("Connection", record.transport))
         return fields
     }
 
@@ -196,44 +248,66 @@ struct HistoryDetailView: View {
         // Cards in a scroll view, as on the approval screen, not a List: a List row gives one
         // touch-and-hold menu to everything in it, so every field would copy the first one.
         ScrollView {
-            VStack(spacing: 20) {
-                VStack(spacing: 10) {
-                    SymbolBadge(symbol: record.displaySymbol, size: 56)
-                    DataText(record.title)
-                        .font(.title3.bold())
-                        .multilineTextAlignment(.center)
+            VStack(alignment: .leading, spacing: 20) {
+                HStack(spacing: 8) {
                     OutcomeBadge(record: record)
-                    RequestBadges(network: nil, isRelayed: display?.isRelayed ?? false)
                     Text(record.date.formatted(date: .long, time: .shortened))
                         .font(.footnote)
                         .foregroundStyle(.secondary)
                 }
-                .frame(maxWidth: .infinity)
-                .card()
+                RequestSentence(display: display ?? RequestDisplay(title: record.title), title: record.title,
+                                ownAccount: model.ownAccountLabel(for:))
+                if display?.isRelayed == true {
+                    RelayedBadge()
+                }
+                if record.outcome == .approved, record.kind != .publicKey {
+                    Text("This phone is offline, so it can't tell what happened after you signed. Check on your computer.")
+                        .font(.footnote)
+                        .foregroundStyle(.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+                if record.cameraSession != nil, record.outcome == .approved {
+                    VStack(alignment: .leading, spacing: 8) {
+                        Button { answer = record.cameraAnswer } label: {
+                            Label("Show the code again", systemImage: "qrcode")
+                                .frame(maxWidth: .infinity)
+                        }
+                        .sideActionButton()
+                        Text("For when the computer is still waiting for this answer.")
+                            .font(.footnote)
+                            .foregroundStyle(.secondary)
+                    }
+                }
 
                 VStack(spacing: 12) {
                     if let account = model.accountLabel(for: record) {
                         DetailRow(label: "Account", value: account)
+                        Divider()
                     }
                     if let signer = record.signerId {
-                        Divider()
                         DetailRow(label: "From", value: signer)
-                    }
-                    if let receiver = record.receiverId {
                         Divider()
-                        DetailRow(label: record.kind == .message ? "App" : "To", value: receiver)
                     }
-                    if let network = record.network {
+                    // A transfer's recipient and a DAO are in the sentence; this is the contract, if
+                    // there is one.
+                    if let receiver = record.receiverId, !isInSentence(receiver, display) {
+                        DetailRow(label: record.kind == .message ? "App" : display?.recipientId == nil ? "To" : "Contract",
+                                  value: receiver)
                         Divider()
+                    }
+                    // With a summary, the network is in "What You Saw".
+                    if display?.highlight == nil, let network = record.network {
                         DetailRow(label: "Network", value: network.capitalized)
+                        Divider()
                     }
+                    DetailRow(label: "Received by", value: record.transport)
                 }
                 .card()
 
                 if let reason = record.failureReason {
                     DetailGroup("What Happened") {
                         DataText(reason)
-                            .foregroundStyle(record.outcome == .failed ? Color.red : Color.secondary)
+                            .foregroundStyle(record.outcome == .failed ? Palette.criticalText : Color.secondary)
                             .card()
                     }
                 }
@@ -241,19 +315,28 @@ struct HistoryDetailView: View {
                 if let display, !display.primarySections.isEmpty {
                     // In the approval screen's order, so it reads as it did then.
                     DetailGroup("What You Saw") {
-                        ForEach(display.warnings, id: \.self) { warning in
+                        if !display.criticalRisks.isEmpty {
+                            CriticalRiskCard(risks: display.criticalRisks)
+                        }
+                        ForEach(display.otherWarnings, id: \.self) { warning in
                             WarningCard(text: warning)
                         }
-                        if let highlight = display.highlight {
-                            HighlightCard(highlight: highlight, ownAccount: model.ownAccountLabel(for:))
+                        if display.highlight != nil {
+                            // The sentence above says the rest.
+                            RequestFacts(display: display) {
+                                DetailRow(label: "Request", value: record.kind.label)
+                            }
+                        }
+                        if case let .dao(action)? = display.highlight {
+                            DAOCard(action: action)
                         }
                         if !display.extras.isEmpty {
                             SectionCard(section: DisplaySection(title: "Also in this request", fields: display.extras))
                         }
                         if display.highlight == nil {
-                            RequestSectionsView(sections: display.primarySections)
+                            RequestSectionsView(sections: display.actionsFirst)
                         }
-                        // The card summarizes; every field is one tap away.
+                        // That's a summary; every field is one tap away.
                         if display.highlight != nil {
                             ExpandableCard(title: "Details") {
                                 RequestSectionsView(sections: display.primarySections)
@@ -312,9 +395,11 @@ struct HistoryDetailView: View {
                     }
                 }
 
-                // The whole card takes the tap, not only the words.
+                // The whole card takes the tap, not only the words. It doesn't ask first: the screen
+                // it goes back to offers Undo.
                 Button(role: .destructive) {
-                    confirmDelete = true
+                    model.deleteHistory(record)
+                    dismiss()
                 } label: {
                     Text("Delete from history")
                         .frame(maxWidth: .infinity)
@@ -322,18 +407,15 @@ struct HistoryDetailView: View {
                         .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
-                .foregroundStyle(.red)
+                .foregroundStyle(Palette.criticalText)
             }
             .padding()
         }
         .background(Color(uiColor: .systemGroupedBackground))
         .navigationTitle(record.kind.label)
         .navigationBarTitleDisplayMode(.inline)
-        .confirmationDialog("Delete this entry?", isPresented: $confirmDelete, titleVisibility: .visible) {
-            Button("Delete", role: .destructive) {
-                model.deleteHistory(record)
-                dismiss()
-            }
+        .sheet(isPresented: Binding(get: { answer != nil }, set: { if !$0 { answer = nil } })) {
+            if let answer { AnswerAgainView(response: answer) }
         }
     }
 }

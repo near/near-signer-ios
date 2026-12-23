@@ -3,6 +3,27 @@ import NearSignerCore
 import SwiftUI
 import UIKit
 
+// MARK: - Colors
+
+/// What each color says, the same on every screen: the accent is for what you can do, orange for
+/// what to check, and `critical` only for losing an account.
+enum Palette {
+    /// Text and icons on the accent color: white on the dark green of light mode, near black on
+    /// the light green of dark mode, where white would be too faint to read.
+    static let onAccent = Color("OnAccent")
+    /// The camera's panel on the home screen, dark in both modes, with what goes on it.
+    static let scanPanel = Color("ScanPanel")
+    static let onScanPanel = Color(red: 0.50, green: 0.89, blue: 0.75)
+    static let onScanButton = Color(red: 0.05, green: 0.11, blue: 0.09)
+    /// White text goes on `critical`; `criticalText` goes on the screen's background, also for error
+    /// messages: the system's red is too faint for small text.
+    static let critical = Color("Critical")
+    static let criticalText = Color("CriticalText")
+    /// Words in the "check this" color. Orange itself is for symbols: as text on white it is too
+    /// faint to read.
+    static let cautionText = Color("CautionText")
+}
+
 // MARK: - Cards
 
 extension View {
@@ -25,9 +46,9 @@ extension View {
     @ViewBuilder
     func prominentActionStyle() -> some View {
         if #available(iOS 26, *) {
-            buttonStyle(.glassProminent)
+            buttonStyle(.glassProminent).foregroundStyle(Palette.onAccent)
         } else {
-            buttonStyle(.borderedProminent)
+            buttonStyle(.borderedProminent).foregroundStyle(Palette.onAccent)
         }
     }
 
@@ -36,6 +57,8 @@ extension View {
         prominentActionStyle()
             .controlSize(.large)
             .font(.headline)
+            // At the largest text sizes, smaller words rather than ones cut off.
+            .minimumScaleFactor(0.6)
     }
 
     /// The full-width button beside or under the main one: as large, but quieter.
@@ -43,6 +66,8 @@ extension View {
         secondaryActionStyle()
             .controlSize(.large)
             .font(.headline)
+            // At the largest text sizes, smaller words rather than ones cut off.
+            .minimumScaleFactor(0.6)
     }
 
     /// An action beside the main one.
@@ -69,6 +94,16 @@ extension View {
         }
     }
 
+    /// Pins a header to the top edge, with the content fading out beneath it.
+    @ViewBuilder
+    func topBar(@ViewBuilder _ content: () -> some View) -> some View {
+        if #available(iOS 26, *) {
+            safeAreaBar(edge: .top) { content() }
+        } else {
+            safeAreaInset(edge: .top) { content().background(.bar) }
+        }
+    }
+
     /// A card that floats above the app like an alert: Liquid Glass on iOS 26 and later.
     @ViewBuilder
     func floatingPanel() -> some View {
@@ -80,8 +115,8 @@ extension View {
     }
 }
 
-/// Turns a request down: a secondary button with red text, so Approve stays the only prominent
-/// action on the screen.
+/// Turns a request down: a quiet button, so Approve stays the only prominent action on the
+/// screen. Not red: turning a request down is always safe.
 struct RejectButton: View {
     let action: () -> Void
 
@@ -90,7 +125,88 @@ struct RejectButton: View {
             Text("Reject").frame(maxWidth: .infinity)
         }
         .secondaryActionStyle()
-        .tint(.red)
+        .tint(.primary)
+    }
+}
+
+/// Rejects a request that could cost the account: here this is the prominent button.
+struct ProminentRejectButton: View {
+    let action: () -> Void
+
+    var body: some View {
+        Button(action: action) {
+            Text("Reject").frame(maxWidth: .infinity)
+        }
+        .buttonStyle(.borderedProminent)
+        .buttonBorderShape(.capsule)
+        .tint(.primary)
+        .foregroundStyle(Color(uiColor: .systemBackground))
+    }
+}
+
+/// Approves a request that could cost the account: only after two seconds of holding, so a habit
+/// or a stray tap can't. Lifting the finger, sliding off or leaving the app starts it over.
+/// VoiceOver, Switch Control and keyboards can't hold: for them it is a button that asks again.
+struct HoldToApproveButton: View {
+    /// Asked by the button that stands in for holding.
+    let question: String
+    let isEnabled: Bool
+    let approve: () -> Void
+
+    private static let duration = 2.0
+
+    @GestureState private var isPressed = false
+    @State private var isFilling = false
+    @State private var size = CGSize.zero
+    @State private var isAsking = false
+
+    private var isHolding: Bool { isPressed && isEnabled }
+
+    var body: some View {
+        Text(isHolding ? "Keep holding…" : "Hold to approve")
+            .font(.headline)
+            .foregroundStyle(Palette.criticalText)
+            .multilineTextAlignment(.center)
+            .padding(.horizontal, 16)
+            .padding(.vertical, 14)
+            .frame(maxWidth: .infinity)
+            .background {
+                // Not decoration: it says how much longer to hold, so it also runs under Reduce Motion.
+                Rectangle()
+                    .fill(Palette.criticalText.opacity(0.22))
+                    .scaleEffect(x: isFilling ? 1 : 0, anchor: .leading)
+            }
+            .background(Color(uiColor: .secondarySystemGroupedBackground))
+            .clipShape(Capsule())
+            .overlay { Capsule().strokeBorder(Palette.criticalText, lineWidth: 2) }
+            .contentShape(Capsule())
+            .onGeometryChange(for: CGSize.self) { $0.size } action: { size = $0 }
+            .opacity(isEnabled ? 1 : 0.5)
+            .gesture(DragGesture(minimumDistance: 0).updating($isPressed) { value, pressed, _ in
+                // A finger that drifts a little off the edge still holds; one that slides away doesn't.
+                pressed = CGRect(origin: .zero, size: size).insetBy(dx: -20, dy: -20).contains(value.location)
+            })
+            .task(id: isHolding) {
+                guard isHolding else {
+                    withAnimation(.easeOut(duration: 0.2)) { isFilling = false }
+                    return
+                }
+                withAnimation(.linear(duration: HoldToApproveButton.duration)) { isFilling = true }
+                try? await Task.sleep(for: .seconds(HoldToApproveButton.duration))
+                if !Task.isCancelled { approve() }
+            }
+            .sensoryFeedback(.impact(weight: .light), trigger: isHolding) { _, now in now }
+            .accessibilityRepresentation {
+                Button("Approve") { isAsking = true }
+                    .disabled(!isEnabled)
+                    .accessibilityHint("Asks you to confirm")
+            }
+            .alert("Approve this request?", isPresented: $isAsking) {
+                Button("Approve", role: .destructive) { if isEnabled { approve() } }
+                Button("Cancel", role: .cancel) {}
+            } message: {
+                Text(question)
+            }
     }
 }
 
@@ -234,12 +350,14 @@ struct DisplayFieldView: View {
 /// dark mode; the orange is in the mark and the card. VoiceOver says "Warning" first.
 struct WarningCard: View {
     let text: String
+    /// Something to check rather than something wrong: a calmer mark, and VoiceOver says "Check".
+    var isNotice = false
 
     var body: some View {
         Label {
             DataText(text).fixedSize(horizontal: false, vertical: true)
         } icon: {
-            Image(systemName: "exclamationmark.triangle.fill")
+            Image(systemName: isNotice ? "info.circle.fill" : "exclamationmark.triangle.fill")
                 .foregroundStyle(Color.orange)
         }
         .font(.callout.weight(.medium))
@@ -248,7 +366,33 @@ struct WarningCard: View {
         .frame(maxWidth: .infinity, alignment: .leading)
         .background(Color.orange.opacity(0.14), in: RoundedRectangle(cornerRadius: 14, style: .continuous))
         .accessibilityElement(children: .ignore)
-        .accessibilityLabel("Warning: \(text)")
+        .accessibilityLabel("\(isNotice ? "Check" : "Warning"): \(text)")
+    }
+}
+
+/// What the request could cost, in white on red above everything else on the screen.
+struct CriticalRiskCard: View {
+    let risks: [CriticalRisk]
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 20) {
+            ForEach(Array(risks.enumerated()), id: \.offset) { _, risk in
+                VStack(alignment: .leading, spacing: 8) {
+                    DataText(NearFormat.headline(risk.headline))
+                        .font(.title.bold())
+                    DataText(risk.explanation)
+                        .font(.body)
+                }
+                .fixedSize(horizontal: false, vertical: true)
+                .accessibilityElement(children: .ignore)
+                .accessibilityLabel("Danger: \(risk.headline). \(risk.explanation)")
+                .accessibilityAddTraits(.isHeader)
+            }
+        }
+        .foregroundStyle(.white)
+        .padding(20)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(Palette.critical, in: RoundedRectangle(cornerRadius: 24, style: .continuous))
     }
 }
 
@@ -321,11 +465,9 @@ struct SymbolBadge: View {
     }
 }
 
-/// The network and, for a meta-transaction, a relay mark that explains itself when tapped. Who
-/// sends a transaction rarely matters to the user, so it isn't in the title.
-struct RequestBadges: View {
-    let network: String?
-    let isRelayed: Bool
+/// Marks a meta-transaction, and explains itself when tapped. Who sends a transaction rarely
+/// matters to the user, so it isn't in the title.
+struct RelayedBadge: View {
     @State private var explained = false
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
@@ -335,55 +477,30 @@ struct RequestBadges: View {
     }
 
     var body: some View {
-        if network != nil || isRelayed {
-            VStack(spacing: 8) {
-                HStack(spacing: 8) {
-                    if let network {
-                        NetworkBadge(network: network)
-                    }
-                    if isRelayed {
-                        Button {
-                            withSignerAnimation(reduceMotion) { explained.toggle() }
-                        } label: {
-                            Label("Relayed", systemImage: DisplaySymbol.relay.systemImage)
-                                .font(.caption.weight(.semibold))
-                                .padding(.horizontal, 10)
-                                .padding(.vertical, 4)
-                                .foregroundStyle(Color.secondary)
-                                .background(Color.secondary.opacity(0.15), in: Capsule())
-                                // The capsule stays small; the area that takes the tap is 44 points.
-                                .frame(minWidth: 44, minHeight: 44)
-                                .contentShape(Rectangle())
-                        }
-                        .buttonStyle(.plain)
-                        .accessibilityLabel("Relayed")
-                        .accessibilityHint("Explains who sends this transaction")
-                    }
-                }
-                if explained {
-                    Text(explanation)
-                        .font(.footnote)
-                        .foregroundStyle(.secondary)
-                        .multilineTextAlignment(.center)
-                        .fixedSize(horizontal: false, vertical: true)
-                }
+        VStack(alignment: .leading, spacing: 4) {
+            Button {
+                withSignerAnimation(reduceMotion) { explained.toggle() }
+            } label: {
+                Label("Relayed", systemImage: DisplaySymbol.relay.systemImage)
+                    .font(.caption.weight(.semibold))
+                    .padding(.horizontal, 10)
+                    .padding(.vertical, 4)
+                    .foregroundStyle(Color.secondary)
+                    .background(Color.secondary.opacity(0.15), in: Capsule())
+                    // The capsule stays small; the area that takes the tap is 44 points.
+                    .frame(minWidth: 44, minHeight: 44)
+                    .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel("Relayed")
+            .accessibilityHint("Explains who sends this transaction")
+            if explained {
+                Text(explanation)
+                    .font(.footnote)
+                    .foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
             }
         }
-    }
-}
-
-struct NetworkBadge: View {
-    let network: String
-
-    private var tint: Color { network == "mainnet" ? .green : .orange }
-
-    var body: some View {
-        Text(network.capitalized)
-            .font(.caption.weight(.semibold))
-            .padding(.horizontal, 10)
-            .padding(.vertical, 4)
-            .foregroundStyle(tint)
-            .background(tint.opacity(0.15), in: Capsule())
     }
 }
 
@@ -406,9 +523,18 @@ extension HistoryRecord.Outcome {
 
     var color: Color {
         switch self {
-        case .approved: return .green
+        case .approved: return .accentColor
         case .rejected: return .secondary
         case .failed: return .red
+        }
+    }
+
+    /// The same meaning in words small enough to need more contrast.
+    var textColor: Color {
+        switch self {
+        case .approved: return .accentColor
+        case .rejected: return .primary
+        case .failed: return Palette.criticalText
         }
     }
 }
@@ -425,19 +551,18 @@ struct OutcomeBadge: View {
             .font(.caption.weight(.semibold))
             .padding(.horizontal, 8)
             .padding(.vertical, 3)
-            .foregroundStyle(record.outcome.color)
+            .foregroundStyle(record.outcome.textColor)
             .background(record.outcome.color.opacity(0.14), in: Capsule())
     }
 }
 
 // MARK: - Accounts
 
-/// Colored circle with the account number, so accounts are easy to tell apart.
+/// The account's number on a neutral tile. No colors: with a handful of them, a stranger's account
+/// and yours could get the same one and look related.
 struct AccountAvatar: View {
     let account: Account?
     var size: CGFloat = 40
-
-    private static let palette: [Color] = [.blue, .purple, .pink, .orange, .teal, .indigo, .green, .red]
 
     private var text: String {
         guard let account else { return "+" }
@@ -446,27 +571,22 @@ struct AccountAvatar: View {
     }
 
     /// A quantum-safe account and a classic one share their numbers (both trees start at 1), so
-    /// the quantum-safe one gets its own shape and a shifted color: "1" and "1" never look alike.
+    /// the quantum-safe one has its number in a shield: "1" and "1" never look alike.
     private var isQuantumSafe: Bool { account?.keyType == .mlDsa65 }
 
-    private var color: Color {
-        guard let account else { return .gray }
-        let seed = Int(account.index ?? UInt32(account.publicKey.first ?? 0)) + (isQuantumSafe ? 4 : 0)
-        return AccountAvatar.palette[seed % AccountAvatar.palette.count]
-    }
-
-    private var shape: AnyShape {
-        isQuantumSafe ? AnyShape(RoundedRectangle(cornerRadius: size * 0.28, style: .continuous))
-            : AnyShape(Circle())
-    }
-
     var body: some View {
-        Text(text)
-            .font(.system(size: size * (text.count > 2 ? 0.32 : 0.42), weight: .bold, design: .rounded))
-            .foregroundStyle(.white)
-            .frame(width: size, height: size)
-            .background(color.gradient, in: shape)
-            .accessibilityHidden(true)
+        ZStack {
+            if isQuantumSafe {
+                Image(systemName: "shield")
+                    .font(.system(size: size * 0.72, weight: .medium))
+            }
+            Text(text)
+                .font(.system(size: size * (isQuantumSafe ? 0.3 : text.count > 2 ? 0.32 : 0.42), weight: .bold, design: .rounded))
+        }
+        .foregroundStyle(.primary)
+        .frame(width: size, height: size)
+        .background(Color(uiColor: .tertiarySystemFill), in: RoundedRectangle(cornerRadius: size * 0.28, style: .continuous))
+        .accessibilityHidden(true)
     }
 }
 
@@ -778,7 +898,7 @@ struct StepNumber: View {
     var body: some View {
         Text(String(number))
             .font(.subheadline.weight(.bold))
-            .foregroundStyle(.white)
+            .foregroundStyle(Palette.onAccent)
             .frame(width: size, height: size)
             .background(Color.accentColor, in: Circle())
             .accessibilityHidden(true)

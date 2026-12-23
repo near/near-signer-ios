@@ -38,7 +38,7 @@ struct RootView: View {
             } else if model.hasKey {
                 // Hidden, not removed, while locked: the app comes back where it was. The lock
                 // screen itself is in the overlay window, above any open sheet.
-                MainTabView(model: model)
+                HomeView(model: model)
                     .opacity(model.isLocked ? 0 : 1)
                     .accessibilityHidden(model.isLocked)
             } else {
@@ -103,30 +103,11 @@ struct RootView: View {
     }
 }
 
-struct MainTabView: View {
-    let model: AppModel
-
-    var body: some View {
-        TabView {
-            HomeView(model: model)
-                .tabItem { Label("Home", systemImage: "house") }
-            HistoryView(model: model)
-                .tabItem { Label("History", systemImage: "clock") }
-            SettingsView(model: model)
-                .tabItem { Label("Settings", systemImage: "gearshape") }
-        }
-    }
-}
-
 struct PrivacyShield: View {
     var body: some View {
         ZStack {
             Color(uiColor: .systemBackground).ignoresSafeArea()
-            // Same mark and title as the lock screen, so switching between them doesn't jump.
-            VStack(spacing: 16) {
-                AppMark(size: 88)
-                Text("NEAR Signer").font(.title.bold())
-            }
+            AppTitle(isLocked: false)
         }
     }
 }

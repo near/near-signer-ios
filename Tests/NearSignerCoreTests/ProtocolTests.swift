@@ -373,6 +373,35 @@ final class ProtocolTests: XCTestCase {
 
     // MARK: History
 
+    func testRestoredEntryGoesBackWhereItWas() async throws {
+        let url = FileManager.default.temporaryDirectory
+            .appendingPathComponent("near-signer-tests-\(UUID().uuidString)")
+            .appendingPathComponent("history.json")
+        defer { try? FileManager.default.removeItem(at: url.deletingLastPathComponent()) }
+        let store = HistoryStore(fileURL: url, maxRecords: 3)
+        let records = (0..<4).map { index in
+            HistoryRecord(date: Date(timeIntervalSince1970: TimeInterval(index)), kind: .transaction, outcome: .approved,
+                          transport: "test", path: "m/0'", title: "tx \(index)", payload: Data([UInt8(index)]))
+        }
+        for record in records.prefix(3) { try await store.append(record) }
+        for record in records.prefix(3) {
+            try await store.delete(id: record.id)
+            try await store.restore(record)
+            // Twice does nothing.
+            try await store.restore(record)
+            let titles = await store.all().map(\.title)
+            XCTAssertEqual(titles, ["tx 2", "tx 1", "tx 0"])
+        }
+        let saved = await HistoryStore(fileURL: url).all()
+        XCTAssertEqual(saved, Array(records.prefix(3).reversed()))
+        // The limit holds when a new request took the place meanwhile.
+        try await store.delete(id: records[1].id)
+        try await store.append(records[3])
+        try await store.restore(records[1])
+        let titles = await store.all().map(\.title)
+        XCTAssertEqual(titles, ["tx 3", "tx 2", "tx 1"])
+    }
+
     func testHistoryPersistsAcrossLaunches() async throws {
         let url = FileManager.default.temporaryDirectory
             .appendingPathComponent("near-signer-tests-\(UUID().uuidString)")

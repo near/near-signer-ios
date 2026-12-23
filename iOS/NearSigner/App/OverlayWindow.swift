@@ -14,7 +14,10 @@ final class OverlayWindow {
 
     /// How long the window stays up after it has nothing left to show: the approval's spring
     /// back down, or a fade, plays out first.
-    private static let exitDuration: Duration = .milliseconds(500)
+    private static let exitDuration: Duration = .milliseconds(600)
+    /// How long the window still takes touches after that: enough that the second tap of a double
+    /// tap on Approve or Reject can't reach a button underneath, and no longer.
+    private static let touchGuard: Duration = .milliseconds(250)
 
     func install(model: AppModel) {
         guard window == nil,
@@ -37,13 +40,17 @@ final class OverlayWindow {
         if visible {
             hiding?.cancel()
             hiding = nil
+            window.isUserInteractionEnabled = true
             guard window.isHidden else { return }
             window.isHidden = false
             UIAccessibility.post(notification: .screenChanged, argument: nil)
         } else {
             guard !window.isHidden, hiding == nil else { return }
             hiding = Task { [weak self] in
-                try? await Task.sleep(for: OverlayWindow.exitDuration)
+                try? await Task.sleep(for: OverlayWindow.touchGuard)
+                guard !Task.isCancelled else { return }
+                self?.window?.isUserInteractionEnabled = false
+                try? await Task.sleep(for: OverlayWindow.exitDuration - OverlayWindow.touchGuard)
                 guard !Task.isCancelled, let self else { return }
                 self.window?.isHidden = true
                 self.hiding = nil
@@ -104,6 +111,7 @@ private struct ReceivingCard: View {
     let progress: ReceiveProgress
     let isCancelling: Bool
     let cancel: () -> Void
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     private static func size(_ bytes: Int) -> String {
         ByteCountFormatter.string(fromByteCount: Int64(bytes), countStyle: .file)
@@ -160,7 +168,7 @@ private struct ReceivingCard: View {
             Image(systemName: "antenna.radiowaves.left.and.right")
                 .font(.largeTitle)
                 .foregroundStyle(Color.accentColor)
-                .symbolEffect(.pulse, options: .repeating, isActive: !isCancelling)
+                .symbolEffect(.pulse, options: .repeating, isActive: !isCancelling && !reduceMotion)
                 .accessibilityHidden(true)
             Text("Receiving a request")
                 .font(.headline)

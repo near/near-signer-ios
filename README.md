@@ -23,7 +23,9 @@ Bluetooth work without changes:
 For each request the phone:
 
 1. Fully decodes the transaction. It never signs bytes it cannot decode, so there is no blind signing.
-2. Shows every field, with warnings for risky actions such as full-access keys or account deletion.
+2. Shows every field, with warnings for risky actions. A request that could cost the whole account
+   (a full-access key, account deletion, new contract code) opens with a red card, and approving it
+   takes a two-second hold.
 3. Signs only after you approve and then pass Face ID or enter the passcode.
 4. Records the request in a signing history, whether you approved it, rejected it, or it failed.
 
@@ -34,23 +36,39 @@ The app is built for people who are not developers:
   `m/44'/397'/0'/0'/N'`, the same numbering NEAR wallets use for Ledger accounts.
 - **Named accounts.** An account can carry its NEAR account name (alice.near). You type it in, or
   confirm a suggestion seen in requests you approved. Lists, QR codes and approvals then show it.
-- **Readable requests.** Common operations get a summary card with token icons: NEAR transfers,
+- **Readable requests.** Common operations read as one sentence ("Send 250 USDC to bob.near") with
+  the token's icon: NEAR transfers,
   token transfers (NEP-141), wrapping NEAR, Sputnik DAO proposals and votes, and NEAR Intents (deposits,
-  withdrawals, swaps and other signed intents). Every field stays available below the card.
-- **Connect walkthrough.** After the first wallet is added, a four-page walkthrough shows the
+  withdrawals, swaps and other signed intents). Every field stays available below. The history shows a
+  request the same way.
+- **First steps.** The welcome screen says what the app is for and leads with Create a new wallet;
+  restoring from a phrase and importing a key are the quieter buttons below. A new wallet takes three
+  steps (what the words mean, the 24 words, a check of three of them), and a red card says first
+  that nobody can recover lost words. While a step's button is off, a line above it says what is missing.
+- **Connect walkthrough.** After the first wallet is added, a five-page walkthrough shows the
   camera way: choose NEAR Signer on a NEAR website, scan its code, check and approve, then turn the
-  phone to the computer's camera. A link on the last page, "Only got a Ledger option?", explains
-  Ledger Mode for apps that offer only a Ledger. How to connect (on the home screen and in
+  phone to the computer's camera. A link on the fourth page, "Only got a Ledger option?", explains
+  Ledger Mode for apps that offer only a Ledger. The last page offers a practice request to approve
+  or reject: every screen of it says that nothing is real, and it never reaches the signer, a key
+  or the history. How to connect (on the home screen and in
   Settings) lists the same steps and can show the walkthrough again.
 - **Camera first, Ledger Mode for the rest.** The home screen's title is the wallet's name, and
-  tapping it ("Wallet 1 ⌄") switches wallets. Under it, while the security checklist is unfinished,
-  one row says how many steps are left ("Finish securing your wallet · 2 steps left"). Then
-  "Connect your computer" with one Scan Code button, the last request (open it for its details),
-  and the accounts, each marked Classic or Quantum-safe. Bluetooth is Ledger Mode, off until
+  tapping it ("Wallet 1 ⌄") switches wallets; History and Settings are the two buttons beside it,
+  and all three stay put while the list scrolls. Under them are the last result, the accounts (NEAR name first, each marked Classic or
+  Quantum-safe), while the security checklist is unfinished one row that says how many steps are
+  left ("Finish securing your wallet · 2 steps left"), and the most recent requests, with See all. A panel with
+  the Scan Code button and How to connect stays at the bottom, in reach of the thumb; on small
+  screens and at the largest text sizes it is only the buttons. The scan screen grows out of that
+  panel and goes back into it, also by dragging it down while it scans. Bluetooth is Ledger Mode, off until
   turned on in How to connect or Settings › Connection; only while it's on does the home screen
   show it, as one icon and one sentence with a button for the next step (allow access, how to
   connect) and Turn Off Ledger Mode. If camera access is off, Scan Code opens on a full screen
   that says so and has one Open Settings button.
+- **Colors with one meaning.** Green is what you can do, orange is something to check, red on an
+  approval is only for losing control of an account (and, while setting one up, for losing the
+  words); small error text uses the same dark red. With Increase Contrast on, each has a stronger
+  shade. Account tiles are neutral: they hold a number, not a color
+  that a stranger's account could share.
 - **Plain language first.** Derivation
   paths, hashes and protocol details sit behind "Advanced" and "Technical details".
 - **Values leave by QR code.** Touch and hold any value (account ids, hashes, signatures,
@@ -64,12 +82,19 @@ The app is built for people who are not developers:
   the computer's camera (live on a computer, a photo taken in place on a phone or tablet), or to
   type. The phone and the computer count the same three steps (scan, approve, show the answer).
   The viewfinder closes in and turns green once a request is arriving, with its percentage; the
-  answer pops in; a declined request says so calmly and still shows a code, so the computer's
+  answer opens with "Signed" alone for half a second, its check and a tap of the hand together, and
+  then makes room for the code; a declined request says so calmly and still shows a code, so the computer's
   window closes instead of waiting. The answer screen ("Show the Computer") puts the code first,
-  turns the brightness up and keeps the screen awake. Approve fills with light during the second
-  it ignores taps; Reject is the quieter button. A request not answered within four minutes is
+  on white in dark mode too, raises the brightness over half a second (only for an answer) and keeps
+  the screen awake. A pinch or a double tap makes the code as wide as the screen. It closes with Done, never with a swipe, and the request's page in History can
+  show the same code again ("Show the code again"). A signature's code
+  is large; when there is none, the code is smaller and the page says so ("Nothing was signed", with
+  the reason). Approve fills with light during the second
+  it ignores taps; Reject is the quieter button (on a request that could cost the account, Reject
+  is the prominent one and Approve has to be held for two seconds). A request not answered within four minutes is
   rejected by itself: the last minute counts down on screen ("Closes in 0:45"). Under Reduce
-  Motion, these change without moving.
+  Motion, these change without moving. A request arrives with a tap of the hand; the warning
+  vibration is only for one that shows a warning.
 - **Light and dark mode.** The app follows the system setting by default. Settings › Appearance
   can force light or dark.
 - **App lock.** Like a banking app, NEAR Signer opens on a lock screen and asks for Face ID by
@@ -107,7 +132,7 @@ Sources/NearSignerCore/       all protocol and signing logic, shared by the app 
   Near/Apps.swift, Tokens.swift  token transfers, DAO, NEAR Intents recognition; token list
   History/History.swift       signing history store (JSON, file protection on iOS)
 Sources/near-signer-sim/      the same core as a desktop "device" served over TCP (macOS/Linux)
-Tests/NearSignerCoreTests/    150 unit/integration tests, fixtures generated by near-api-js
+Tests/NearSignerCoreTests/    163 unit/integration tests, fixtures generated by near-api-js
 iOS/NearSigner.xcodeproj      the iOS app (Xcode 26+); iOS/project.yml is an XcodeGen fallback
 iOS/NearSigner/               SwiftUI app: Secure Enclave key vault, CoreBluetooth peripheral,
                               accounts, approval screen, history, settings, onboarding
@@ -403,8 +428,9 @@ it on a Mac through Universal Clipboard).
 - **Always on top.** Approval requests, the lock screen, errors and the privacy shield are shown in a separate
   window above the app, so an open sheet, alert or share sheet can never hide a request.
 - **Privacy screen.** The shield hides the UI in the app switcher and during Face ID. It shows the
-  app icon (light or dark, following the app's appearance), like the lock screen. The
-  recovery phrase is hidden while the screen is being recorded or mirrored.
+  app icon (light or dark, following the app's appearance) and name, like the lock screen, both
+  above the middle of the screen, where iOS draws the Face ID prompt. The recovery phrase is
+  hidden while the screen is being recorded or mirrored.
 - **Keys are never deleted silently.** Keychain items survive deleting the app. Each secret is
   tagged with an install id kept in UserDefaults, which an uninstall wipes. After a reinstall the
   app asks whether to restore or delete the wallets it finds. A secret of this install missing
@@ -487,8 +513,21 @@ it on a Mac through Universal Clipboard).
 
 ## Readable requests
 
-The core recognizes these operations and gives the app a summary for a dedicated card. The
-approval screen shows the warnings first, then the card and anything the request does besides it
+Requests that hand over control of an account or end it are **critical risks** (`CriticalRisk`):
+adding a full-access key (or full-access gas key), deleting the account, replacing its contract
+code, and adding a key to NEAR Intents. They are found in the decoded actions, not in warning text.
+The approval screen puts them in white on red above everything else, makes Reject the prominent
+button, and approves only after a two-second hold; VoiceOver, Switch Control and keyboards get a
+button that asks again instead. Keys and code of an account the same request creates are ordinary
+warnings, and so are the actions of a meta-transaction the phone only relays.
+
+A transfer or withdrawal to an account that isn't on the phone, and that no approved transfer in
+the history went to, is marked "New recipient". Rejected and failed requests don't count, so a
+computer can't make a stranger look familiar by asking. The history is all the phone knows: after
+it is deleted, every recipient is new again.
+
+The core recognizes these operations and gives the app a summary: the approval screen says it as a
+sentence, with the remaining facts on a card. It shows the warnings first, then the summary and anything the request does besides it
 (such as a storage deposit paid first, under "Also in this request"); every field, including the
 generic per-action ones, is one tap away under "Details", so nothing is hidden. Memos on the card
 are cut at four lines, so a long one can't push the rest out of view.
@@ -500,8 +539,8 @@ are cut at four lines, so a long one can't push the rest out of view.
 | Wrapped NEAR | `near_deposit`, `near_withdraw` on `wrap.near` / `wrap.testnet` | wrap or unwrap amount |
 | NEAR Intents deposit | `ft_transfer_call` to `intents.near` or `intents.far` (also after `near_deposit`) | amount, credited account |
 | NEAR Intents on chain | `ft_withdraw`, `mt_transfer`, `add_public_key`, `remove_public_key` on `intents.near` or `intents.far` | withdrawal, transfer, key change |
-| NEAR Intents signed message | NEP-413 message with `signer_id`, `deadline`, `intents` (`token_diff`, `transfer`, `ft_withdraw`, `native_withdraw`, key changes; others shown raw) | swap card (you pay / you receive), deadline; with no intents, "Sign in to NEAR Intents" (apps use it to check you control the account) |
-| Sputnik DAO | `add_proposal` (every v2 proposal kind, function-call payloads decoded) and `act_proposal` (votes, finalize) | DAO, what the proposal does (amounts, recipients, calls with their arguments), description, bond, vote; for a vote the proposal comes from the website, so the card marks it unverified (tap the mark for why) |
+| NEAR Intents signed message | NEP-413 message with `signer_id`, `deadline`, `intents` (`token_diff`, `transfer`, `ft_withdraw`, `native_withdraw`, key changes; others shown raw) | swap (you pay / to receive), the rate between two known tokens to compare with the website's ("≈" when rounded), deadline in the phone's time zone with the time left (as sent when it isn't a plain UTC time; the exact value is under Details); with no intents, "Sign in to NEAR Intents" (apps use it to check you control the account) |
+| Sputnik DAO | `add_proposal` (every v2 proposal kind, function-call payloads decoded) and `act_proposal` (votes, finalize) | DAO, what the proposal does (amounts, recipients, calls with their arguments), description, bond, vote. The sentence reads "Propose … in …" or "Vote Approve on Proposal #12 in …"; the card under it is "The proposal", or for a vote "What the website says it does": the vote itself carries only a number, so that card is marked unverified (tap the mark for why) |
 | Activate universal account | a transaction from a `0u…` account to itself whose first action is a key-only `UniversalStateInit` deriving to that id (the first transaction of a quantum-safe account) | the account id, the key it is created with and its type; any later action is listed next to the card |
 
 A `UniversalStateInit` anywhere else shows the id its bytes derive to and flags a receiver that
@@ -559,19 +598,23 @@ entry contains:
 - signer, receiver, network (inferred from the account names)
 - transaction hash (the NEAR tx id), signature, public key
 - the raw Borsh payload
+- for an approved camera request, the transfer's session number: with the signature or key it
+  makes the answer's code again
 
 The details screen decodes the payload again and shows exactly what was on screen at approval
 time, in the same order and with the same cards. It also shows a QR code of the explorer link, to open on another device. Public-key exports
 appear only for the first export of a path and for rejections. Each row of the list shows the
-title on its own line, with the outcome, account and time under it. Settings › Delete all
-history asks first.
+title on its own line, with the outcome, account and time under it. Deleting one entry doesn't ask:
+it leaves the file at once, and Undo at the bottom of the screen puts it back for six seconds (30
+with VoiceOver or Switch Control), or until the app is left. Settings › Delete all history asks
+first, and can't be undone.
 
 ## Testing
 
 ### 1. Without a phone (macOS or Linux)
 
 ```bash
-swift test                    # 150 tests: codecs, near-api-js fixtures, key derivation vectors,
+swift test                    # 163 tests: codecs, near-api-js fixtures, key derivation vectors,
                               # APDU sessions, BLE/TCP framing, wallets, accounts, recognizers
 scripts/test-all.sh           # + Python host e2e against the simulator
                               # + near-connect's real Ledger executor over emulated BLE (needs node)
@@ -686,7 +729,8 @@ node host/optical/near-signer-qr.mjs sign-tx --tx <base64>     # for real: shows
 4. In the Simulator menu choose **Features › Face ID › Enrolled**. When a Face ID prompt appears,
    choose **Features › Face ID › Matching Face**.
 5. Try the UI on its own: **Home › Simulate a request** (Debug builds only) sends a USDC
-   transfer, a NEAR Intents swap, a DAO proposal, a DAO vote or a NEAR transfer.
+   transfer, a NEAR Intents swap, a DAO proposal, a DAO vote, a NEAR transfer or a
+   full-access key.
    **Add account** creates Account 2. **Features › Toggle Appearance** (⇧⌘A) switches the
    Simulator between light and dark; Settings › Appearance overrides it inside the app.
 6. Drive it from the Mac. The Simulator has no Bluetooth, so Simulator builds listen on
@@ -901,7 +945,7 @@ format a few lines differently. `.editorconfig` gives editors, Xcode included, t
 
 Verified on Linux (Swift 6.2 + swift-crypto):
 
-- **Swift unit tests.** All 150 pass. Encodings match near-api-js byte for byte; delegate and
+- **Swift unit tests.** All 163 pass (the latest run was on macOS). Encodings match near-api-js byte for byte; delegate and
   NEP-413 digests match; BIP-39, SLIP-10 and near-seed-phrase keys match.
 - **Python e2e tests.** All 20 pass, including fast mode over TCP and emulated BLE (checked on the wire). They check signed transactions byte for byte against near-api-js, and that the quantum-safe path signs a transaction, a delegate action and a message with ML-DSA-65 over the Ledger protocol; the universal account id and key handle match nearcore's and near-api-js's vectors.
 - **near-connect.** The real near-connect Ledger executor (fetched from GitHub) completed MTU

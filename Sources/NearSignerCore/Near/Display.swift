@@ -8,6 +8,8 @@ public struct RequestDisplay: Equatable, Sendable {
     public var symbol: DisplaySymbol
     /// "mainnet" or "testnet" when the account names tell; nil otherwise.
     public var network: String?
+    /// What could cost the whole account. Each one also has its line in `warnings`.
+    public var criticalRisks: [CriticalRisk]
     public var warnings: [String]
     public var sections: [DisplaySection]
     /// Summary of a recognized operation (token transfer, swap, DAO action) for a dedicated card.
@@ -21,7 +23,8 @@ public struct RequestDisplay: Equatable, Sendable {
 
     public init(title: String, symbol: DisplaySymbol = .multiple, network: String? = nil,
                 warnings: [String] = [], sections: [DisplaySection] = [], highlight: Highlight? = nil,
-                extras: [DisplayField] = [], isRelayed: Bool = false) {
+                extras: [DisplayField] = [], isRelayed: Bool = false, criticalRisks: [CriticalRisk] = []) {
+        self.criticalRisks = criticalRisks
         self.title = title
         self.symbol = symbol
         self.network = network
@@ -37,6 +40,15 @@ public struct RequestDisplay: Equatable, Sendable {
     /// Sections a person needs to decide: accounts, amounts, actions.
     public var primarySections: [DisplaySection] { sections.filter { !$0.isTechnical } }
 
+    /// `primarySections` with what the actions do before who signs and where, which the screen
+    /// already says above them: a new key is in sight without scrolling.
+    public var actionsFirst: [DisplaySection] {
+        let sections = primarySections
+        guard sections.count > 1, let overview = sections.first,
+              overview.title == "Transaction" || overview.title == "Relayed transaction" else { return sections }
+        return Array(sections.dropFirst()) + [overview]
+    }
+
     /// Hashes, nonces and paths: shown on demand.
     public var technicalSections: [DisplaySection] { sections.filter(\.isTechnical) }
 
@@ -50,14 +62,27 @@ public struct RequestDisplay: Equatable, Sendable {
             sections: sections.map { $0.sanitized() },
             highlight: highlight?.sanitized(),
             extras: extras.map { DisplayField(NearFormat.visible($0.label), NearFormat.visible($0.value), style: $0.style) },
-            isRelayed: isRelayed)
+            isRelayed: isRelayed,
+            criticalRisks: criticalRisks.map { $0.sanitized() })
+    }
+
+    /// Who gets the tokens of a transfer or a withdrawal, as the screen shows it.
+    public var recipientId: String? {
+        guard case let .tokenMove(move)? = highlight else { return nil }
+        return move.recipient
+    }
+
+    /// The warnings `criticalRisks` doesn't already restate.
+    public var otherWarnings: [String] {
+        warnings.filter { warning in !criticalRisks.contains { $0.warning == warning } }
     }
 
     /// Plain-text rendering, used by the terminal simulator.
     public var text: String {
         var lines = [title]
         if isRelayed { lines.append("  (relayed: \(RequestDisplay.relayedExplanation))") }
-        for warning in warnings { lines.append("  ! \(warning)") }
+        for risk in criticalRisks { lines.append("  !! \(risk.headline). \(risk.explanation)") }
+        for warning in otherWarnings { lines.append("  ! \(warning)") }
         for section in sections {
             lines.append("")
             lines.append("[\(section.title)]")
@@ -217,6 +242,27 @@ public enum NearFormat {
         return parts.isEmpty ? "0 seconds" : parts.joined(separator: " ")
     }
 
+    /// A deadline a message carries, when it is a plain UTC time (`2026-12-23T00:14:02Z`, with or
+    /// without a fraction). Nil for anything else, an impossible date included: it is then shown
+    /// as sent, never guessed.
+    public static func utcDate(_ text: String) -> Date? {
+        let plain = text.replacingOccurrences(of: #"\.[0-9]{1,9}Z$"#, with: "Z", options: .regularExpression)
+        let formatter = ISO8601DateFormatter()
+        guard let date = formatter.date(from: plain), formatter.string(from: date) == plain else { return nil }
+        return date
+    }
+
+    /// "12 min left", whole units, nothing rounded up; "expired" once it has passed.
+    public static func timeLeft(until date: Date, now: Date) -> String {
+        let seconds = date.timeIntervalSince(now)
+        if seconds <= 0 { return "expired" }
+        if seconds < 60 { return "less than a minute left" }
+        if seconds < 3600 { return "\(Int(seconds / 60)) min left" }
+        if seconds < 86_400 { return "\(Int(seconds / 3600)) h left" }
+        let days = Int(seconds / 86_400)
+        return days == 1 ? "1 day left" : "\(days) days left"
+    }
+
     /// Network guessed from the account suffix. Transactions do not carry a chain id;
     /// the block hash binds them to one chain.
     public static func inferredNetwork(_ accountId: String) -> String? {
@@ -287,6 +333,14 @@ public enum NearFormat {
         }
         flush()
         return result
+    }
+
+    /// For large headlines: an id that ends the text starts a line of its own ("Add key to",
+    /// "alice.near"), so it isn't broken in the middle when a whole line would hold it.
+    public static func headline(_ text: String) -> String {
+        guard let space = text.lastIndex(of: " ") else { return text }
+        let last = String(text[text.index(after: space)...])
+        return wrappingIDs(last) == last ? text : "\(text[..<space])\n\(last)"
     }
 
     private static let leadingMarks: Set<Character> = ["(", "[", "\"", "'", "“", "‘"]
@@ -388,6 +442,7 @@ public enum NearFormat {
 
 public enum RequestRenderer {
     public static func render(transaction tx: Transaction, hash: Data) -> RequestDisplay {
+        let risks = CriticalRisk.find(in: tx.actions, receiverId: tx.receiverId)
         var warnings: [String] = []
         var overview: [DisplayField] = [
             DisplayField("From (signer)", tx.signerId, style: .monospace),
@@ -439,14 +494,16 @@ public enum RequestRenderer {
                                   warnings: unique(recognized.warnings + warnings),
                                   sections: recognizedSections(recognized, from: tx.signerId, network: network,
                                                                total: totalDeposit(tx.actions), generic: sections),
-                                  highlight: recognized.highlight, extras: recognized.extras)
+                                  highlight: recognized.highlight, extras: recognized.extras,
+                                  criticalRisks: recognized.criticalRisks + risks)
         }
         return RequestDisplay(title: title(for: tx.actions, signerId: tx.signerId, receiverId: tx.receiverId),
                               symbol: symbol(for: tx.actions), network: network,
-                              warnings: unique(depositWarnings + warnings), sections: sections)
+                              warnings: unique(depositWarnings + warnings), sections: sections, criticalRisks: risks)
     }
 
     public static func render(delegateAction action: DelegateAction, digest: Data) -> RequestDisplay {
+        let risks = CriticalRisk.find(in: action.actions, receiverId: action.receiverId)
         // That a relayer submits it is how meta-transactions work, not a risk: the expiry block is
         // in the details.
         var warnings: [String] = []
@@ -487,18 +544,20 @@ public enum RequestRenderer {
                                   warnings: unique(recognized.warnings + warnings),
                                   sections: recognizedSections(recognized, from: action.senderId, network: network,
                                                                total: totalDeposit(action.actions), generic: sections),
-                                  highlight: recognized.highlight, extras: recognized.extras, isRelayed: true)
+                                  highlight: recognized.highlight, extras: recognized.extras, isRelayed: true,
+                                  criticalRisks: recognized.criticalRisks + risks)
         }
         return RequestDisplay(
             title: title(for: action.actions, signerId: action.senderId, receiverId: action.receiverId),
             symbol: symbol(for: action.actions), network: network,
-            warnings: unique(depositWarnings + warnings), sections: sections, isRelayed: true)
+            warnings: unique(depositWarnings + warnings), sections: sections, isRelayed: true, criticalRisks: risks)
     }
 
     public static func render(message payload: NEP413Payload, digest: Data) -> RequestDisplay {
         if let recognized = Recognizers.intentsMessage(payload, digest: digest) {
             return RequestDisplay(title: recognized.title, symbol: recognized.symbol, warnings: unique(recognized.warnings),
-                                  sections: recognized.sections, highlight: recognized.highlight)
+                                  sections: recognized.sections, highlight: recognized.highlight,
+                                  criticalRisks: recognized.criticalRisks)
         }
         var fields = [
             DisplayField("Recipient (app)", payload.recipient, style: .monospace),
@@ -580,7 +639,7 @@ public enum RequestRenderer {
             return RenderedAction(
                 name: "Deploy contract",
                 fields: [DisplayField("Account", receiverId, style: .monospace)] + summary.fields,
-                warnings: ["Replaces the contract code of \(receiverId). Compare the code hash with the one you expect."]
+                warnings: [CriticalRisk.newCode(receiverId, isGlobal: false).warning]
                     + summary.warnings)
 
         case let .functionCall(call):
@@ -632,13 +691,13 @@ public enum RequestRenderer {
             switch accessKey.permission {
             case .fullAccess:
                 fields.append(DisplayField("Permission", "FULL ACCESS", style: .warning))
-                warnings.append("Adds a FULL ACCESS key: its holder gets complete control of \(receiverId).")
+                warnings.append(CriticalRisk.fullAccessKey(receiverId, isGasKey: false).warning)
             case let .functionCall(permission):
                 fields.append(contentsOf: functionCallPermissionFields(permission))
             case let .gasKeyFullAccess(info):
                 fields.append(DisplayField("Permission", "FULL ACCESS gas key", style: .warning))
                 fields.append(contentsOf: gasKeyFields(info))
-                warnings.append("Adds a FULL ACCESS gas key: its holder gets complete control of \(receiverId).")
+                warnings.append(CriticalRisk.fullAccessKey(receiverId, isGasKey: true).warning)
             case let .gasKeyFunctionCall(info, permission):
                 fields.append(DisplayField("Key type", "Gas key"))
                 fields.append(contentsOf: gasKeyFields(info))
@@ -662,7 +721,7 @@ public enum RequestRenderer {
                 name: "Delete account",
                 fields: [DisplayField("Account", receiverId, style: .monospace),
                          DisplayField("Beneficiary", beneficiaryId, style: .monospace)],
-                warnings: ["Deletes account \(receiverId). Its remaining balance goes to \(beneficiaryId)."])
+                warnings: [CriticalRisk.deletedAccount(receiverId, beneficiaryId: beneficiaryId).warning])
 
         case let .delegate(signed):
             let inner = signed.delegateAction
@@ -694,7 +753,7 @@ public enum RequestRenderer {
                 name: "Use global contract",
                 fields: [DisplayField("Account", receiverId, style: .monospace),
                          DisplayField("Contract", identifier.description, style: .monospace)],
-                warnings: ["Replaces the contract code of \(receiverId) with a global contract."])
+                warnings: [CriticalRisk.newCode(receiverId, isGlobal: true).warning])
 
         case let .deterministicStateInit(stateInit, deposit):
             return RenderedAction(name: "Deterministic state init", fields: [

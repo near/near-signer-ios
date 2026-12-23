@@ -27,6 +27,9 @@ public struct HistoryRecord: Codable, Identifiable, Equatable, Sendable {
     public var title: String
     public var signerId: String?
     public var receiverId: String?
+    /// Who the tokens went to, for a transfer or a withdrawal: with tokens, `receiverId` is the
+    /// token's contract. Absent in records written by older versions.
+    public var recipientId: String?
     public var network: String?
     /// NEAR transaction hash (base58) for transactions, or the signed digest otherwise.
     public var hash: String?
@@ -42,6 +45,9 @@ public struct HistoryRecord: Codable, Identifiable, Equatable, Sendable {
     public var failureReason: String?
     /// Icon category of the request. Absent in records written by older versions.
     public var symbol: DisplaySymbol?
+    /// The session of the camera transfer that was approved, so its answer can be shown again.
+    /// Absent for other transports and in records written by older versions.
+    public var cameraSession: UInt32?
 
     public init(
         id: UUID = UUID(),
@@ -60,7 +66,9 @@ public struct HistoryRecord: Codable, Identifiable, Equatable, Sendable {
         payload: Data = Data(),
         failureReason: String? = nil,
         symbol: DisplaySymbol? = nil,
-        payloadSize: Int? = nil
+        payloadSize: Int? = nil,
+        recipientId: String? = nil,
+        cameraSession: UInt32? = nil
     ) {
         self.id = id
         self.date = date
@@ -79,6 +87,33 @@ public struct HistoryRecord: Codable, Identifiable, Equatable, Sendable {
         self.failureReason = failureReason
         self.symbol = symbol
         self.payloadSize = payloadSize ?? payload.count
+        self.recipientId = recipientId
+        self.cameraSession = cameraSession
+    }
+
+    /// The answer the phone showed the computer's camera, byte for byte, for a code closed too
+    /// early. It holds only what was already approved: the signature, or the shared public key.
+    public var cameraAnswer: OpticalResponse? {
+        guard outcome == .approved, let cameraSession else { return nil }
+        let result = kind == .publicKey
+            ? publicKey.flatMap(PublicKey.init(string:))?.raw
+            : signature.flatMap(Signature.init(string:))?.raw
+        return result.map { OpticalResponse(sessionId: cameraSession, status: .ok, result: $0) }
+    }
+
+    /// The transfer's recipient, read from the payload when the record is too old to name it.
+    var transferRecipient: String? {
+        if let recipientId { return recipientId }
+        guard symbol == .send || symbol == .withdraw, !payload.isEmpty else { return nil }
+        return PreparedRequest(record: self)?.display.recipientId
+    }
+}
+
+extension Sequence where Element == HistoryRecord {
+    /// Whether an approved transfer to `recipient` is among these. Rejected and failed requests
+    /// don't count: a computer can send those at will, and must not make a stranger look familiar.
+    public func hasApprovedTransfer(to recipient: String) -> Bool {
+        contains { $0.outcome == .approved && $0.transferRecipient == recipient }
     }
 }
 
@@ -136,6 +171,24 @@ public actor HistoryStore {
     ///   arrives meanwhile (for automatic refusals, which a host can send in bulk).
     public func append(_ record: HistoryRecord, deferWrite: Bool = false) throws {
         records.insert(record, at: 0)
+        trim()
+        if deferWrite {
+            schedulePersist()
+        } else {
+            try persist()
+        }
+    }
+
+    /// Puts back an entry that was just deleted, where it was: by its date, newest first. Does
+    /// nothing if it is there.
+    public func restore(_ record: HistoryRecord) throws {
+        guard !records.contains(where: { $0.id == record.id }) else { return }
+        records.insert(record, at: records.firstIndex { $0.date <= record.date } ?? records.endIndex)
+        trim()
+        try persist()
+    }
+
+    private func trim() {
         // Over the limit, the oldest refused or failed requests go first: a host sending junk must
         // not be able to push approved signatures out of the history.
         while records.count > maxRecords {
@@ -154,11 +207,6 @@ public actor HistoryStore {
                 total -= records[index].payload.count
                 records[index].payload = Data()
             }
-        }
-        if deferWrite {
-            schedulePersist()
-        } else {
-            try persist()
         }
     }
 

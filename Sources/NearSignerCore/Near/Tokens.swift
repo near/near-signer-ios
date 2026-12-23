@@ -164,6 +164,12 @@ public struct TokenAmount: Equatable, Sendable {
         return NearFormat.tokenAmount(raw, decimals: token.decimals)
     }
 
+    /// The amount in whole tokens, for rates; nil for an unknown token.
+    var decimalValue: Decimal? {
+        guard let token, let value = Decimal(string: raw.description, locale: Locale(identifier: "en_US_POSIX")) else { return nil }
+        return value * Decimal(sign: .plus, exponent: -token.decimals, significand: 1)
+    }
+
     /// "USDC", or the contract for an unknown token.
     public var symbol: String {
         if let token { return token.symbol }

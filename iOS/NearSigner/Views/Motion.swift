@@ -1,13 +1,14 @@
 import SwiftUI
 
 // The app's motion, shared by the camera transfer's screens: one spring for things that move, a
-// stage label that says where the person is in the phone's part of a request, a viewfinder
-// that closes in on a code once it is reading it, and a badge for how a request ended. Under
-// Reduce Motion everything still changes, without moving: springs become short fades.
+// stage label that says where the person is in the phone's part of a request, and a viewfinder
+// that closes in on a code once it is reading it. Under Reduce Motion everything still changes,
+// without moving: springs become short fades.
 
 extension Animation {
-    /// The spring things move on: quick, with a little bounce, like the system's sheets.
-    static let signer = Animation.spring(response: 0.42, dampingFraction: 0.78)
+    /// The spring things move on: quick, and without bounce. Nothing here is flicked, so nothing
+    /// overshoots; the approval screen would lift off the bottom edge if it did.
+    static let signer = Animation.spring(response: 0.4, dampingFraction: 1)
 }
 
 /// Runs `body` with the app's spring, or with none when Reduce Motion is on.
@@ -22,6 +23,7 @@ func withSignerAnimation(_ reduceMotion: Bool, _ body: () -> Void) {
 struct StepLabel: View {
     let step: Int
     var total = 3
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     private static let names = ["Scan the code", "Approve", "Show the computer"]
 
@@ -43,7 +45,7 @@ struct StepLabel: View {
         .padding(.horizontal, 12)
         .padding(.vertical, 7)
         .background(.regularMaterial, in: Capsule())
-        .animation(.signer, value: step)
+        .animation(reduceMotion ? nil : .signer, value: step)
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(name)
     }
@@ -64,7 +66,7 @@ struct ScanReticle: View {
 
     var body: some View {
         ZStack {
-            Corners()
+            Corners(arm: 45, radius: 20)
                 .stroke(locked ? Color.green : Color.white,
                         style: StrokeStyle(lineWidth: 5, lineCap: .round, lineJoin: .round))
                 .shadow(color: .black.opacity(0.35), radius: 6)
@@ -98,11 +100,12 @@ struct ScanReticle: View {
         .accessibilityHidden(true)
     }
 
-    /// Four rounded corners of a square.
-    private struct Corners: Shape {
+    /// Four rounded corners of a rectangle, also around the home screen's scan panel.
+    struct Corners: Shape {
+        let arm: CGFloat
+        let radius: CGFloat
+
         func path(in rect: CGRect) -> Path {
-            let arm = rect.width * 0.18
-            let radius = rect.width * 0.08
             var path = Path()
             let corners: [(CGPoint, CGFloat, CGFloat)] = [
                 (CGPoint(x: rect.minX, y: rect.minY), 1, 1),
@@ -117,74 +120,6 @@ struct ScanReticle: View {
                 path.addLine(to: CGPoint(x: corner.x + dx * arm, y: corner.y))
             }
             return path
-        }
-    }
-}
-
-/// How a request ended: a check that draws itself in a ring that springs in and ripples once, or
-/// a cross that shakes once. Plays when it appears.
-struct ResultBadge: View {
-    let success: Bool
-    var size: CGFloat = 88
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    @State private var shown = false
-
-    private var tint: Color { success ? .green : .red }
-
-    var body: some View {
-        ZStack {
-            Circle()
-                .stroke(tint, lineWidth: 2)
-                .scaleEffect(shown && !reduceMotion ? 1.6 : 1)
-                .opacity(shown && !reduceMotion ? 0 : (reduceMotion ? 0 : 0.6))
-                .animation(.easeOut(duration: 0.9).delay(0.2), value: shown)
-            Circle()
-                .fill(tint.opacity(0.16))
-            Mark(success: success)
-                .trim(from: 0, to: shown ? 1 : 0)
-                .stroke(tint, style: StrokeStyle(lineWidth: size * 0.07, lineCap: .round, lineJoin: .round))
-                .padding(size * 0.3)
-                .animation(reduceMotion ? nil : .easeOut(duration: 0.4).delay(0.2), value: shown)
-        }
-        .frame(width: size, height: size)
-        .scaleEffect(shown || reduceMotion ? 1 : 0.4)
-        .opacity(shown || reduceMotion ? 1 : 0)
-        .modifier(Shake(amount: !success && shown && !reduceMotion ? 1 : 0))
-        .animation(reduceMotion ? nil : .signer, value: shown)
-        .onAppear { shown = true }
-        .accessibilityHidden(true)
-    }
-
-    private struct Mark: Shape {
-        let success: Bool
-
-        func path(in rect: CGRect) -> Path {
-            var path = Path()
-            if success {
-                path.move(to: CGPoint(x: rect.minX, y: rect.midY + rect.height * 0.05))
-                path.addLine(to: CGPoint(x: rect.minX + rect.width * 0.36, y: rect.maxY - rect.height * 0.12))
-                path.addLine(to: CGPoint(x: rect.maxX, y: rect.minY + rect.height * 0.12))
-            } else {
-                path.move(to: CGPoint(x: rect.minX + rect.width * 0.1, y: rect.minY + rect.height * 0.1))
-                path.addLine(to: CGPoint(x: rect.maxX - rect.width * 0.1, y: rect.maxY - rect.height * 0.1))
-                path.move(to: CGPoint(x: rect.maxX - rect.width * 0.1, y: rect.minY + rect.height * 0.1))
-                path.addLine(to: CGPoint(x: rect.minX + rect.width * 0.1, y: rect.maxY - rect.height * 0.1))
-            }
-            return path
-        }
-    }
-
-    /// One shake: a damped sideways wiggle as `amount` goes from 0 to 1.
-    private struct Shake: GeometryEffect {
-        var amount: CGFloat
-        var animatableData: CGFloat {
-            get { amount }
-            set { amount = newValue }
-        }
-
-        func effectValue(size _: CGSize) -> ProjectionTransform {
-            let offset = sin(amount * .pi * 4) * 8 * (1 - amount)
-            return ProjectionTransform(CGAffineTransform(translationX: offset, y: 0))
         }
     }
 }

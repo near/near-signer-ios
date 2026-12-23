@@ -2,20 +2,226 @@ import NearSignerCore
 import SwiftUI
 import UIKit
 
-/// Summary card for a recognized request: a token transfer, a swap or a DAO action.
-struct HighlightCard: View {
-    let highlight: Highlight
+/// What a request does, as one sentence in large type: "Send 250 USDC to bob.near". The approval
+/// screen and the history show the same one, and each fact is on the screen once.
+struct RequestSentence: View {
+    let display: RequestDisplay
+    /// For a request without a sentence of its own.
+    let title: String
     /// "Account 2" when an account id is one of this phone's accounts.
-    var ownAccount: @MainActor (String) -> String? = { _ in nil }
+    let ownAccount: @MainActor (String) -> String?
 
     var body: some View {
-        switch highlight {
-        case let .tokenMove(move):
-            TokenMoveCard(move: move, ownAccount: ownAccount)
-        case let .swap(swap):
-            SwapCard(swap: swap)
-        case let .dao(action):
-            DAOCard(action: action)
+        VStack(alignment: .leading, spacing: 14) {
+            switch display.highlight {
+            case let .tokenMove(move):
+                SentencePart(TokenMoveWords.verb(move)) { AmountLine(amount: move.amount) }
+                if let received = TokenMoveWords.received(move) {
+                    SentencePart("to get") { DataText(received).font(.title.bold()) }
+                } else if let words = TokenMoveWords.beforeCounterparty(move), let counterparty = move.counterparty {
+                    SentencePart(words) {
+                        RecipientName(accountId: counterparty, label: words.capitalized, ownName: ownAccount(counterparty))
+                    }
+                }
+            case let .swap(swap):
+                SentencePart("Pay") { amounts(swap.give) }
+                SentencePart("to receive") { amounts(swap.receive) }
+            case let .dao(action):
+                switch action.kind {
+                case let .propose(summary, _):
+                    SentencePart("Propose") { phrase(summary) }
+                case let .vote(proposalId, vote, _):
+                    SentencePart(action.isVote ? "Vote" : "Action") { VoteText(vote: vote) }
+                    SentencePart("on") { phrase("Proposal #\(String(proposalId))") }
+                }
+                SentencePart("in") { phrase(action.dao).valueMenu(action.dao, title: "DAO") }
+            case nil:
+                DataText(NearFormat.headline(title))
+                    .font(.title.bold())
+                    .accessibilityLabel(title)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .accessibilityAddTraits(.isHeader)
+            }
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+    }
+
+    private func phrase(_ text: String) -> some View {
+        DataText(NearFormat.headline(text))
+            .font(.title.bold())
+            .accessibilityLabel(text)
+            .fixedSize(horizontal: false, vertical: true)
+    }
+
+    @ViewBuilder
+    private func amounts(_ amounts: [TokenAmount]) -> some View {
+        if amounts.isEmpty {
+            Text("Nothing").font(.title.bold())
+        }
+        ForEach(Array(amounts.enumerated()), id: \.offset) { _, amount in
+            AmountLine(amount: amount)
+        }
+    }
+}
+
+/// A small word ("to") with what it introduces under it, read together.
+private struct SentencePart<Content: View>: View {
+    let words: String
+    @ViewBuilder let content: Content
+
+    init(_ words: String, @ViewBuilder content: () -> Content) {
+        self.words = words
+        self.content = content()
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 4) {
+            Text(words)
+                .font(.title3.weight(.medium))
+                .foregroundStyle(.secondary)
+            content
+        }
+    }
+}
+
+/// A token's icon and amount, with the name that tells apart tokens sharing a symbol.
+private struct AmountLine: View {
+    let amount: TokenAmount
+
+    /// "Tether USD" under "5 USDt"; nothing when the name only repeats the symbol.
+    private var tokenName: String? {
+        guard let token = amount.token, token.name.caseInsensitiveCompare(token.symbol) != .orderedSame else { return nil }
+        return token.name
+    }
+
+    var body: some View {
+        HStack(alignment: .top, spacing: 12) {
+            TokenIcon(amount: amount, size: 42)
+            VStack(alignment: .leading, spacing: 2) {
+                TokenAmountText(amount: amount)
+                if let tokenName {
+                    Text(tokenName)
+                        .font(.footnote)
+                        .foregroundStyle(.secondary)
+                }
+                TokenIssuerText(amount: amount)
+            }
+        }
+        .accessibilityElement(children: .combine)
+    }
+}
+
+/// How a token move reads.
+private enum TokenMoveWords {
+    static func verb(_ move: TokenMove) -> String {
+        switch move.kind {
+        case .send: return "Send"
+        case .deposit: return "Deposit"
+        case .withdraw: return "Withdraw"
+        case .wrap: return "Wrap"
+        case .unwrap: return "Unwrap"
+        }
+    }
+
+    static func beforeCounterparty(_ move: TokenMove) -> String? {
+        switch move.kind {
+        case .send, .withdraw: return "to"
+        case .deposit: return "credited to"
+        case .wrap, .unwrap: return nil
+        }
+    }
+
+    static func received(_ move: TokenMove) -> String? {
+        switch move.kind {
+        case .wrap: return "\(move.amount.formatted) wNEAR"
+        case .unwrap: return "\(move.amount.formatted) NEAR"
+        default: return nil
+        }
+    }
+}
+
+/// The rest of the request, one fact a line, under the sentence.
+struct RequestFacts<From: View>: View {
+    let display: RequestDisplay
+    /// On a request still waiting for an answer; in the history the time left means nothing.
+    var showsTimeLeft = false
+    @ViewBuilder let from: From
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            from
+            switch display.highlight {
+            case let .tokenMove(move):
+                if let venue = move.venue { fact("Through", venue) }
+                if move.kind == .wrap || move.kind == .unwrap, let contract = move.counterparty {
+                    fact("Contract", contract, monospaced: true)
+                }
+                if let message = move.message {
+                    Divider()
+                    MessageBlock(message: message)
+                }
+                if let memo = move.memo, !memo.isEmpty { fact("Memo", memo, lineLimit: 4) }
+            case let .swap(swap):
+                if let rate = swap.rate { fact("Rate", rate) }
+                if let deadline = swap.deadline {
+                    Divider()
+                    DeadlineRow(deadline: deadline, showsTimeLeft: showsTimeLeft)
+                }
+            case let .dao(action):
+                if let bond = action.bond { fact("Bond", bond) }
+            case nil:
+                EmptyView()
+            }
+            if let network = display.network { fact("Network", network.capitalized) }
+            if case let .tokenMove(move)? = display.highlight, move.kind == .send, move.amount.tokenId.isEmpty {
+                Divider()
+                Text("The recipient gets exactly \(move.amount.text). The network fee is paid on top.")
+                    .font(.footnote)
+                    .foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+        }
+        .card()
+    }
+
+    @ViewBuilder
+    private func fact(_ label: String, _ value: String, monospaced: Bool = false, lineLimit: Int? = nil) -> some View {
+        Divider()
+        CardRow(label: label, value: value, monospaced: monospaced, lineLimit: lineLimit)
+    }
+}
+
+/// Until when a swap can be used, in this phone's time zone, with the time left. The exact value
+/// is under Details; one that isn't a plain UTC time is shown as sent.
+private struct DeadlineRow: View {
+    let deadline: String
+    let showsTimeLeft: Bool
+
+    var body: some View {
+        if let date = NearFormat.utcDate(deadline) {
+            VStack(alignment: .trailing, spacing: 2) {
+                HStack(alignment: .firstTextBaseline) {
+                    Text("Valid until")
+                        .foregroundStyle(.secondary)
+                    Spacer(minLength: 12)
+                    Text(date.formatted(date: .abbreviated, time: .shortened))
+                        .fontWeight(.medium)
+                        .multilineTextAlignment(.trailing)
+                        .valueMenu(deadline, title: "Valid until")
+                }
+                if showsTimeLeft {
+                    TimelineView(.periodic(from: .now, by: 1)) { context in
+                        let expired = date <= context.date
+                        Text(NearFormat.timeLeft(until: date, now: context.date))
+                            .font(.footnote)
+                            .foregroundStyle(expired ? Palette.cautionText : Color.secondary)
+                    }
+                }
+            }
+            .font(.callout)
+            .accessibilityElement(children: .combine)
+        } else {
+            CardRow(label: "Valid until", value: deadline)
         }
     }
 }
@@ -31,6 +237,10 @@ struct TokenIcon: View {
                 .resizable()
                 .scaledToFit()
                 .frame(width: size, height: size)
+                // NEAR's black circle would vanish on the black of dark mode.
+                .overlay {
+                    if icon == TokenRegistry.near.icon { Circle().strokeBorder(Color.primary.opacity(0.25), lineWidth: 1) }
+                }
                 .accessibilityHidden(true)
         } else {
             Text(String(amount.symbol.prefix(1)).uppercased())
@@ -46,37 +256,67 @@ struct TokenIcon: View {
 /// "1,000.5" large, with the symbol beside it.
 struct TokenAmountText: View {
     let amount: TokenAmount
-    var size: CGFloat = 34
+    var size: CGFloat = 40
     /// Grows and shrinks with the text size setting, like the text around it.
     @ScaledMetric(relativeTo: .largeTitle) private var scale: CGFloat = 1
 
     private var scaledSize: CGFloat { size * scale }
 
+    /// Large figures look loose at the font's own spacing. Only amounts are set tighter, never an
+    /// account's name: "rn" must not close up into "m" where the letters are what to check.
+    private static let tracking: CGFloat = -0.03
+
     var body: some View {
         if amount.isKnown {
-            HStack(alignment: .firstTextBaseline, spacing: 6) {
-                // Never truncated: long amounts wrap instead.
-                Text(amount.formatted)
-                    .font(.system(size: scaledSize, weight: .bold, design: .rounded))
-                    .fixedSize(horizontal: false, vertical: true)
-                Text(amount.symbol)
-                    .font(.system(size: scaledSize * 0.55, weight: .semibold, design: .rounded))
-                    .foregroundStyle(.secondary)
+            // Never truncated, and the unit never follows part of the number: "12 480 NEAR" with
+            // ".75" on the next line reads as another amount.
+            ViewThatFits(in: .horizontal) {
+                inline(1)
+                inline(0.8)
+                stacked(1, wraps: false)
+                stacked(0.7, wraps: false)
+                stacked(0.7, wraps: true)
             }
         } else {
-            VStack(spacing: 4) {
+            VStack(alignment: .leading, spacing: 4) {
                 Text(amount.raw.description)
                     .font(.system(size: scaledSize * 0.7, weight: .bold, design: .rounded))
+                    .tracking(scaledSize * 0.7 * TokenAmountText.tracking)
                     .fixedSize(horizontal: false, vertical: true)
                 DataText("units of \(amount.symbol)")
                     .font(.footnote)
                     .foregroundStyle(.secondary)
-                    .multilineTextAlignment(.center)
                 Label("Unknown token", systemImage: "questionmark.circle")
                     .font(.caption.weight(.semibold))
-                    .foregroundStyle(Color.orange)
+                    .foregroundStyle(Palette.cautionText)
             }
         }
+    }
+
+    private func inline(_ factor: CGFloat) -> some View {
+        HStack(alignment: .firstTextBaseline, spacing: 6) {
+            number(factor).fixedSize()
+            unit(factor).fixedSize()
+        }
+    }
+
+    private func stacked(_ factor: CGFloat, wraps: Bool) -> some View {
+        VStack(alignment: .leading, spacing: 0) {
+            number(factor).fixedSize(horizontal: !wraps, vertical: true)
+            unit(factor).fixedSize(horizontal: false, vertical: true)
+        }
+    }
+
+    private func number(_ factor: CGFloat) -> some View {
+        Text(amount.formatted)
+            .font(.system(size: scaledSize * factor, weight: .bold, design: .rounded))
+            .tracking(scaledSize * factor * TokenAmountText.tracking)
+    }
+
+    private func unit(_ factor: CGFloat) -> some View {
+        Text(amount.symbol)
+            .font(.system(size: scaledSize * factor * 0.55, weight: .semibold, design: .rounded))
+            .foregroundStyle(.secondary)
     }
 }
 
@@ -84,21 +324,19 @@ struct TokenAmountText: View {
 /// mint a token under any name, so the issuer is shown in full.
 struct TokenIssuerText: View {
     let amount: TokenAmount
-    var alignment: TextAlignment = .center
 
     var body: some View {
         if amount.hasUntrustedIssuer, let issuer = amount.issuer {
             DataText("Issued by \(issuer)")
                 .font(.caption.monospaced())
                 .foregroundStyle(.secondary)
-                .multilineTextAlignment(alignment)
                 .fixedSize(horizontal: false, vertical: true)
                 .valueMenu(issuer, title: "Token issuer")
         }
     }
 }
 
-private struct CardRow: View {
+struct CardRow: View {
     let label: String
     let value: String
     var monospaced = false
@@ -194,126 +432,26 @@ private struct MessageBlock: View {
     }
 }
 
-struct TokenMoveCard: View {
-    let move: TokenMove
-    var ownAccount: @MainActor (String) -> String? = { _ in nil }
-
-    private var recipientLabel: String? {
-        switch move.kind {
-        case .send, .withdraw: return "To"
-        case .deposit: return "Credited to"
-        case .wrap, .unwrap: return nil
-        }
-    }
-
-    private var received: String? {
-        switch move.kind {
-        case .wrap: return "\(move.amount.formatted) wNEAR"
-        case .unwrap: return "\(move.amount.formatted) NEAR"
-        default: return nil
-        }
-    }
-
-    /// "Tether USD" under "5 USDt"; nothing when the name only repeats the symbol.
-    private var tokenName: String? {
-        guard let token = move.amount.token, token.name.caseInsensitiveCompare(token.symbol) != .orderedSame else { return nil }
-        return token.name
-    }
-
-    private var isNearSend: Bool { move.kind == .send && move.amount.tokenId.isEmpty }
-
-    private var hasDetails: Bool {
-        received != nil || (recipientLabel == nil && move.counterparty != nil) || !(move.memo ?? "").isEmpty
-            || move.message != nil
-    }
-
-    var body: some View {
-        VStack(spacing: 14) {
-            VStack(spacing: 8) {
-                TokenIcon(amount: move.amount, size: 56)
-                TokenAmountText(amount: move.amount)
-                if let tokenName {
-                    Text(tokenName)
-                        .font(.footnote)
-                        .foregroundStyle(.secondary)
-                }
-                TokenIssuerText(amount: move.amount)
-                if let venue = move.venue {
-                    Text(venue)
-                        .font(.caption.weight(.semibold))
-                        .padding(.horizontal, 10)
-                        .padding(.vertical, 4)
-                        .background(Color.accentColor.opacity(0.14), in: Capsule())
-                        .foregroundStyle(Color.accentColor)
-                }
-            }
-            .accessibilityElement(children: .combine)
-            if let recipientLabel, let counterparty = move.counterparty {
-                RecipientView(label: recipientLabel, accountId: counterparty, ownName: ownAccount(counterparty))
-            }
-            if hasDetails {
-                Divider()
-                VStack(spacing: 10) {
-                    if let received {
-                        CardRow(label: "You receive", value: received)
-                    }
-                    if recipientLabel == nil, let contract = move.counterparty {
-                        CardRow(label: "Contract", value: contract, monospaced: true)
-                    }
-                    if let message = move.message {
-                        MessageBlock(message: message)
-                    }
-                    if let memo = move.memo, !memo.isEmpty {
-                        CardRow(label: "Memo", value: memo, lineLimit: 4)
-                    }
-                }
-            }
-            if isNearSend {
-                Label("The recipient gets exactly \(move.amount.text). The network fee is paid on top.", systemImage: "info.circle")
-                    .font(.footnote)
-                    .foregroundStyle(.secondary)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .fixedSize(horizontal: false, vertical: true)
-            }
-        }
-        .frame(maxWidth: .infinity)
-        .card()
-    }
-}
-
-/// Who receives the funds: the full account id, what kind of account it is, and whether it is
-/// one of this phone's own accounts.
-struct RecipientView: View {
-    let label: String
+/// Who receives the funds: the full account id in large type, what kind of account it is when it
+/// isn't a name, and whether it is one of this phone's own accounts. No picture stands in for a
+/// stranger: the letters are what to check.
+private struct RecipientName: View {
     let accountId: String
+    let label: String
     /// "Account 2" when the recipient is one of this phone's accounts.
     let ownName: String?
     @State private var showsTechnicalName = false
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
-    private static let palette: [Color] = [.blue, .purple, .pink, .orange, .teal, .indigo, .green, .red]
-
-    /// Implicit ids (64 hex characters, or `0x…`) are set in a fixed-width font.
-    private var isImplicit: Bool { NearFormat.accountKind(accountId) != nil }
-
-    /// Stable across launches (unlike `hashValue`), so the same account keeps its color.
-    private var color: Color {
-        let seed = accountId.utf8.reduce(0) { ($0 &* 31 &+ Int($1)) & 0xFFFF }
-        return RecipientView.palette[seed % RecipientView.palette.count]
-    }
-
-    private var badge: String {
-        if accountId.hasPrefix("0x") || accountId.hasPrefix("0s") || accountId.hasPrefix("0u") { return String(accountId.prefix(2)) }
-        return String(accountId.prefix(1)).uppercased()
-    }
-
-    /// What kind of account it is, in plain words.
-    private var kind: String {
-        switch NearFormat.accountKind(accountId) {
+    /// What kind of account it is, in plain words; nil for a named one.
+    private var kind: String? {
+        switch technicalName {
+        case nil: return nil
         case "implicit account": return "An address made from a key. If no account has it yet, this transfer creates one."
         case "ETH-implicit account": return "An Ethereum-style address on NEAR"
         case "deterministic account": return "A contract's own address"
         case "universal account": return "An address made from its keys (such as a quantum-safe key). If no account has it yet, this transfer creates one."
-        default: return "NEAR account"
+        default: return "An address on NEAR"
         }
     }
 
@@ -321,173 +459,77 @@ struct RecipientView: View {
     private var technicalName: String? { NearFormat.accountKind(accountId) }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 10) {
-            Text(label)
-                .font(.caption.weight(.semibold))
-                .foregroundStyle(.secondary)
-            HStack(alignment: .top, spacing: 12) {
-                Text(badge)
-                    .font(.system(size: badge.count > 1 ? 13 : 17, weight: .bold, design: .rounded))
-                    .foregroundStyle(.white)
-                    .frame(width: 40, height: 40)
-                    .background(color.gradient, in: Circle())
-                    .accessibilityHidden(true)
-                VStack(alignment: .leading, spacing: 4) {
-                    DataText(accountId)
-                        .font(isImplicit ? .callout.monospaced().weight(.medium) : .title3.weight(.semibold))
-                        .fixedSize(horizontal: false, vertical: true)
-                        .valueMenu(accountId, title: label)
-                    if let ownName {
-                        Label("Your account · \(ownName)", systemImage: "checkmark.seal.fill")
-                            .font(.footnote.weight(.semibold))
-                            .foregroundStyle(Color.green)
-                    } else if let technicalName {
-                        Button {
-                            withAnimation { showsTechnicalName.toggle() }
-                        } label: {
-                            Text(kind)
-                                .font(.footnote)
-                                .foregroundStyle(.secondary)
-                                .multilineTextAlignment(.leading)
-                                .fixedSize(horizontal: false, vertical: true)
-                        }
-                        .buttonStyle(.plain)
+        VStack(alignment: .leading, spacing: 6) {
+            DataText(accountId)
+                // Addresses (64 hex characters, or `0x…`) are set in a fixed-width font.
+                .font(technicalName == nil ? .title.bold() : .title3.monospaced().weight(.semibold))
+                .fixedSize(horizontal: false, vertical: true)
+                .valueMenu(accountId, title: label)
+            if let ownName {
+                Label("Your account · \(ownName)", systemImage: "checkmark.seal.fill")
+                    .font(.footnote.weight(.semibold))
+                    .foregroundStyle(Color.accentColor)
+            } else if let kind, let technicalName {
+                Button {
+                    withSignerAnimation(reduceMotion) { showsTechnicalName.toggle() }
+                } label: {
+                    VStack(alignment: .leading, spacing: 4) {
+                        Text(kind)
                         if showsTechnicalName {
                             Text("Technical name: \(technicalName)")
-                                .font(.footnote.monospaced())
-                                .foregroundStyle(.secondary)
+                                .monospaced()
                         }
-                    } else {
-                        Text(kind)
-                            .font(.footnote)
-                            .foregroundStyle(.secondary)
-                            .fixedSize(horizontal: false, vertical: true)
                     }
-                }
-                Spacer(minLength: 0)
-            }
-        }
-        .padding(14)
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .background(Color(uiColor: .tertiarySystemFill), in: RoundedRectangle(cornerRadius: 14, style: .continuous))
-        .accessibilityElement(children: .combine)
-        .accessibilityLabel("\(label) \(accountId)")
-        .accessibilityValue(ownName.map { "Your account, \($0)" } ?? technicalName.map { "\(kind) Technical name: \($0)." } ?? kind)
-    }
-}
-
-struct SwapCard: View {
-    let swap: Swap
-
-    var body: some View {
-        VStack(spacing: 12) {
-            SwapSide(title: "You pay", amounts: swap.give)
-            Image(systemName: "arrow.down")
-                .font(.headline)
-                .foregroundStyle(Color.accentColor)
-                .frame(width: 36, height: 36)
-                .background(Color.accentColor.opacity(0.14), in: Circle())
-                .accessibilityHidden(true)
-            SwapSide(title: "You receive", amounts: swap.receive)
-            if let deadline = swap.deadline {
-                Label("Valid until \(deadline)", systemImage: "clock")
                     .font(.footnote)
                     .foregroundStyle(.secondary)
-            }
-        }
-        .frame(maxWidth: .infinity)
-        .card()
-    }
-}
-
-private struct SwapSide: View {
-    let title: String
-    let amounts: [TokenAmount]
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: 10) {
-            Text(title)
-                .font(.caption.weight(.semibold))
-                .foregroundStyle(.secondary)
-            if amounts.isEmpty {
-                Text("Nothing")
-                    .foregroundStyle(.secondary)
-            }
-            ForEach(Array(amounts.enumerated()), id: \.offset) { _, amount in
-                HStack(spacing: 12) {
-                    TokenIcon(amount: amount, size: 36)
-                    VStack(alignment: .leading, spacing: 2) {
-                        TokenAmountText(amount: amount, size: 24)
-                        // Tells apart tokens with one symbol (USDC on NEAR and USDC from Ethereum).
-                        if let token = amount.token, token.name.caseInsensitiveCompare(token.symbol) != .orderedSame {
-                            Text(token.name)
-                                .font(.caption)
-                                .foregroundStyle(.secondary)
-                        }
-                        TokenIssuerText(amount: amount, alignment: .leading)
-                    }
-                    Spacer(minLength: 0)
+                    .multilineTextAlignment(.leading)
+                    .fixedSize(horizontal: false, vertical: true)
                 }
+                .buttonStyle(.plain)
             }
         }
-        .padding(14)
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .background(Color(uiColor: .tertiarySystemFill), in: RoundedRectangle(cornerRadius: 14, style: .continuous))
     }
 }
 
+/// What a proposal does, under the sentence that names it: for a new proposal from the bytes to
+/// sign, for a vote only as the website tells it. Nothing when a vote comes with no description.
 struct DAOCard: View {
     let action: DAOAction
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 14) {
-            HStack(spacing: 12) {
-                Image(systemName: "building.columns.fill")
-                    .font(.title3)
-                    .foregroundStyle(Color.indigo)
-                    .frame(width: 44, height: 44)
-                    .background(Color.indigo.opacity(0.14), in: Circle())
-                VStack(alignment: .leading, spacing: 2) {
-                    Text("DAO")
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
-                    DataText(action.dao)
-                        .font(.callout.monospaced())
-                        .fixedSize(horizontal: false, vertical: true)
-                        .valueMenu(action.dao, title: "DAO")
+        switch action.kind {
+        case let .propose(_, description):
+            if !action.details.isEmpty || !description.isEmpty {
+                VStack(alignment: .leading, spacing: 14) {
+                    heading("The proposal")
+                    ProposalDetails(sections: action.details)
+                    // What the proposal does comes first; the free-text description is all in Details.
+                    if !description.isEmpty {
+                        if !action.details.isEmpty { Divider() }
+                        ProposalDescription(text: description)
+                    }
                 }
+                .card()
             }
-            Divider()
-            switch action.kind {
-            case let .propose(summary, description):
-                Text("New proposal")
-                    .font(.caption.weight(.semibold))
-                    .foregroundStyle(.secondary)
-                DataText(summary)
-                    .font(.title3.bold())
-                    .fixedSize(horizontal: false, vertical: true)
-                ProposalDetails(sections: action.details)
-                // What the proposal does comes first; the free-text description is all in Details.
-                if !description.isEmpty {
-                    ProposalDescription(text: description)
-                }
-                if let bond = action.bond {
-                    CardRow(label: "Bond", value: bond)
-                }
-            case let .vote(proposalId, vote, summary):
-                HStack {
-                    Text("Proposal #\(String(proposalId))")
-                        .font(.headline)
-                    Spacer()
-                    VoteChip(vote: vote)
-                }
-                if let summary {
+        case let .vote(proposalId, _, summary):
+            if let summary {
+                VStack(alignment: .leading, spacing: 14) {
+                    heading("What the website says it does")
                     WebsiteClaim(proposalId: proposalId, summary: summary)
                     ProposalDetails(sections: action.details)
                 }
+                .card()
+            } else {
+                WarningCard(text: "The website didn't say what proposal #\(String(proposalId)) does. Read it on your computer first.",
+                            isNotice: true)
             }
         }
-        .card()
+    }
+
+    private func heading(_ text: String) -> some View {
+        Text(text)
+            .font(.headline)
+            .accessibilityAddTraits(.isHeader)
     }
 }
 
@@ -517,6 +559,7 @@ private struct WebsiteClaim: View {
     let proposalId: UInt64
     let summary: String
     @State private var explained = false
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
         VStack(alignment: .leading, spacing: 6) {
@@ -525,11 +568,11 @@ private struct WebsiteClaim: View {
                 .fixedSize(horizontal: false, vertical: true)
             // Always in words, not only a mark: the summary reads like a fact.
             Button {
-                withAnimation { explained.toggle() }
+                withSignerAnimation(reduceMotion) { explained.toggle() }
             } label: {
                 Label("From the website. Not checked by this phone.", systemImage: "exclamationmark.triangle.fill")
                     .font(.footnote.weight(.semibold))
-                    .foregroundStyle(Color.orange)
+                    .foregroundStyle(Palette.cautionText)
                     .multilineTextAlignment(.leading)
                     .fixedSize(horizontal: false, vertical: true)
                     .frame(minHeight: 44, alignment: .leading)
@@ -540,7 +583,7 @@ private struct WebsiteClaim: View {
             if explained {
                 Text("This is how the website describes proposal #\(String(proposalId)). NEAR Signer can't check it offline.")
                     .font(.footnote)
-                    .foregroundStyle(Color.orange)
+                    .foregroundStyle(Palette.cautionText)
                     .fixedSize(horizontal: false, vertical: true)
             }
         }
@@ -569,17 +612,9 @@ private struct ProposalDetails: View {
     }
 }
 
-private struct VoteChip: View {
+/// The vote, as large as an amount. In no color: green and red would say which vote is the good one.
+private struct VoteText: View {
     let vote: String
-
-    private var tint: Color {
-        switch vote {
-        case "Approve": return .green
-        case "Reject": return .red
-        case "Remove (spam)": return .orange
-        default: return .gray
-        }
-    }
 
     private var symbol: String {
         switch vote {
@@ -590,11 +625,13 @@ private struct VoteChip: View {
     }
 
     var body: some View {
-        Label(vote, systemImage: symbol)
-            .font(.subheadline.weight(.semibold))
-            .padding(.horizontal, 12)
-            .padding(.vertical, 6)
-            .foregroundStyle(tint)
-            .background(tint.opacity(0.15), in: Capsule())
+        HStack(alignment: .firstTextBaseline, spacing: 10) {
+            Image(systemName: symbol)
+                .font(.title2)
+                .accessibilityHidden(true)
+            DataText(vote)
+                .font(.largeTitle.bold())
+                .fixedSize(horizontal: false, vertical: true)
+        }
     }
 }

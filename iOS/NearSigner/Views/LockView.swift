@@ -16,22 +16,14 @@ struct LockView: View {
         ZStack {
             Color(uiColor: .systemBackground)
                 .ignoresSafeArea()
+            AppTitle(isLocked: true)
             VStack(spacing: 0) {
-                Spacer()
-                VStack(spacing: 16) {
-                    AppMark(size: 88)
-                    Text("NEAR Signer")
-                        .font(.title.bold())
-                    Label("Locked", systemImage: "lock.fill")
-                        .font(.subheadline)
-                        .foregroundStyle(.secondary)
-                }
                 Spacer()
                 VStack(spacing: 12) {
                     if let error = model.unlockError {
                         Text(error)
                             .font(.footnote)
-                            .foregroundStyle(Color.red)
+                            .foregroundStyle(Palette.criticalText)
                             .multilineTextAlignment(.center)
                             .fixedSize(horizontal: false, vertical: true)
                     }
@@ -64,6 +56,54 @@ struct LockView: View {
         .onChange(of: model.isSceneActive, initial: true) { _, active in
             if active { Task { await model.unlockAutomatically() } }
         }
+    }
+}
+
+/// The app's icon and name, on the lock screen and the privacy shield. iOS draws the Face ID or
+/// Touch ID prompt in the middle of the screen, so both stand clear above it, in the same place on
+/// the two screens so switching between them doesn't jump.
+struct AppTitle: View {
+    let isLocked: Bool
+
+    /// Half the height of the tallest prompt, the one that offers to try again, and a gap.
+    private static let promptReach: CGFloat = 140
+
+    var body: some View {
+        GeometryReader { proxy in
+            let top = proxy.safeAreaInsets.top
+            let middle = (proxy.size.height + top + proxy.safeAreaInsets.bottom) / 2
+            // The largest that fits: a small iPhone, large text and landscape leave less room.
+            ViewThatFits(in: .vertical) {
+                stacked(markSize: 88)
+                stacked(markSize: 56)
+                HStack(spacing: 12) {
+                    AppMark(size: 40)
+                    name
+                }
+            }
+            .frame(width: proxy.size.width, height: max(44, middle - AppTitle.promptReach - top))
+        }
+        .dynamicTypeSize(...DynamicTypeSize.accessibility2)
+    }
+
+    private func stacked(markSize: CGFloat) -> some View {
+        VStack(spacing: 8) {
+            AppMark(size: markSize)
+                .padding(.bottom, 4)
+            name
+            Label("Locked", systemImage: "lock.fill")
+                .font(.subheadline)
+                .foregroundStyle(.secondary)
+                .opacity(isLocked ? 1 : 0)
+                .accessibilityHidden(!isLocked)
+        }
+    }
+
+    private var name: some View {
+        Text("NEAR Signer")
+            .font(.title.bold())
+            .lineLimit(1)
+            .minimumScaleFactor(0.6)
     }
 }
 

@@ -244,6 +244,15 @@ public enum Signature: Equatable, Sendable, CustomStringConvertible {
         }
     }
 
+    /// Parses `ed25519:<base58>` or `ml-dsa-65:<base58>`, as the history stores a signature; the
+    /// bytes must have exactly the type's length.
+    init?(string: String) {
+        guard let colon = string.firstIndex(of: ":"), string.utf8.count <= 5000,
+              let bytes = Base58.decode(String(string[string.index(after: colon)...])),
+              let signature = Signature(raw: bytes), signature.keyType.nearName == string[..<colon] else { return nil }
+        self = signature
+    }
+
     /// The signature bytes without the type tag.
     public var raw: Data {
         switch self {

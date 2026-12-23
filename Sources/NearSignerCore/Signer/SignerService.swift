@@ -234,7 +234,10 @@ public actor SignerService {
 
     // MARK: Public key
 
-    public func publicKey(path: BIP32Path, display: Bool, transport: String) async -> Result<Data, StatusWord> {
+    /// - Parameter cameraSession: the camera transfer the request came in, kept with an approved
+    ///   request so its answer can be shown again.
+    public func publicKey(path: BIP32Path, display: Bool, transport: String,
+                          cameraSession: UInt32? = nil) async -> Result<Data, StatusWord> {
         guard await vault.hasKey else { return .failure(.locked) }
         guard await vault.hasTree(for: path, expecting: nil) else {
             await record(HistoryRecord(kind: .publicKey, outcome: .failed, transport: transport, path: path.description,
@@ -267,7 +270,8 @@ public actor SignerService {
             let key = try await vault.derivePublicKey(for: path, reason: "Export the public key for \(path)")
             await record(HistoryRecord(kind: .publicKey, outcome: .approved, transport: transport,
                                        path: path.description, title: request.display.title,
-                                       publicKey: keyText(key), symbol: .publicKey))
+                                       publicKey: keyText(key), symbol: .publicKey,
+                                       cameraSession: cameraSession))
             return .success(key)
         } catch KeyError.authenticationCancelled {
             await record(HistoryRecord(kind: .publicKey, outcome: .rejected, transport: transport,
@@ -289,7 +293,9 @@ public actor SignerService {
 
     // MARK: Signing
 
-    public func sign(kind: SignKind, path: BIP32Path, payload: Data, transport: String) async -> Result<Data, StatusWord> {
+    /// - Parameter cameraSession: see `publicKey`.
+    public func sign(kind: SignKind, path: BIP32Path, payload: Data, transport: String,
+                     cameraSession: UInt32? = nil) async -> Result<Data, StatusWord> {
         guard await vault.hasKey else { return .failure(.locked) }
         guard !busy else { return .failure(.busy) }
         busy = true
@@ -358,9 +364,11 @@ public actor SignerService {
             let result = try await vault.sign(digest: prepared.digest, path: path,
                                               expectedPublicKey: prepared.expectedPublicKey,
                                               reason: prepared.display.title)
-            await record(prepared.historyRecord(outcome: .approved, transport: transport, path: path,
+            var signed = prepared.historyRecord(outcome: .approved, transport: transport, path: path,
                                                 payload: payload, publicKey: result.publicKey,
-                                                signature: result.signature, failureReason: nil))
+                                                signature: result.signature, failureReason: nil)
+            signed.cameraSession = cameraSession
+            await record(signed)
             return .success(result.signature)
         } catch KeyError.authenticationCancelled {
             await record(prepared.historyRecord(outcome: .rejected, transport: transport, path: path,
@@ -548,6 +556,6 @@ public struct PreparedRequest: Sendable {
             publicKey: publicKey.map(keyText),
             signature: signature.map(signatureText),
             payload: keepPayload ? payload : Data(), failureReason: failureReason, symbol: display.symbol,
-            payloadSize: payload.count)
+            payloadSize: payload.count, recipientId: display.recipientId)
     }
 }

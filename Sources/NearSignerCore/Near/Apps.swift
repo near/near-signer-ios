@@ -69,6 +69,15 @@ public struct TokenMove: Equatable, Sendable {
         self.venue = venue
         self.message = message
     }
+
+    /// Who ends up with the tokens when they leave for an account someone chose. Wrapping, and a
+    /// deposit to a contract, name no such recipient.
+    public var recipient: String? {
+        switch kind {
+        case .send, .withdraw: return counterparty
+        case .deposit, .wrap, .unwrap: return nil
+        }
+    }
 }
 
 /// A NEAR Intents trade: tokens given for tokens received.
@@ -77,6 +86,21 @@ public struct Swap: Equatable, Sendable {
     public var receive: [TokenAmount]
     /// RFC 3339 deadline of the signed intent.
     public var deadline: String?
+
+    /// "1 NEAR = 2.98 USDC", to compare with the rate the website shows. Only for one known token
+    /// against another (an untrusted issuer's token only borrows a known one's name); "≈" marks a rounded rate. The amounts themselves are always shown exactly.
+    public var rate: String? {
+        guard give.count == 1, receive.count == 1, let paid = give.first, let got = receive.first,
+              paid.tokenId != got.tokenId, !paid.hasUntrustedIssuer, !got.hasUntrustedIssuer,
+              let paidValue = paid.decimalValue, let gotValue = got.decimalValue,
+              paidValue > 0, gotValue > 0 else { return nil }
+        // Priced in whichever token gives a number of at least one.
+        let (unit, price, perUnit) = gotValue >= paidValue ? (paid, got, gotValue / paidValue) : (got, paid, paidValue / gotValue)
+        var exact = perUnit
+        var rounded = Decimal()
+        NSDecimalRound(&rounded, &exact, 4, .plain)
+        return "1 \(unit.symbol) \(rounded == perUnit ? "=" : "≈") \(rounded) \(price.symbol)"
+    }
 }
 
 /// A Sputnik DAO proposal or vote.
@@ -93,6 +117,8 @@ public struct DAOAction: Equatable, Sendable {
     /// What the proposal does: amounts, recipients, the calls it makes. For a vote these come
     /// from the website, like the summary.
     public var details: [DisplaySection] = []
+    /// False for what `act_proposal` does besides voting, such as finalizing.
+    public var isVote = true
 }
 
 /// What a recognizer contributes to a `RequestDisplay`.
@@ -102,6 +128,7 @@ struct Recognized {
     var highlight: Highlight?
     var sections: [DisplaySection]
     var warnings: [String] = []
+    var criticalRisks: [CriticalRisk] = []
     /// The sections already show every NEAR the request attaches (a plain transfer).
     var showsTotal = false
     /// The sections already show every field of the actions, so the per-action rendering is
@@ -411,7 +438,7 @@ enum Recognizers {
         return Recognized(
             title: isVote ? "Vote \(vote) on proposal #\(id)" : "\(vote) proposal #\(id)",
             symbol: .vote,
-            highlight: .dao(DAOAction(dao: dao, kind: .vote(proposalId: id, vote: vote, summary: summary), details: details)),
+            highlight: .dao(DAOAction(dao: dao, kind: .vote(proposalId: id, vote: vote, summary: summary), details: details, isVote: isVote)),
             sections: [DisplaySection(title: isVote ? "DAO vote" : "DAO proposal", fields: fields)] + nested,
             warnings: warnings)
     }
@@ -621,7 +648,8 @@ enum Recognizers {
             sections: [DisplaySection(title: venue, fields: [
                 DisplayField(add ? "New key" : "Key", publicKey, style: .monospace),
             ])],
-            warnings: add ? ["The key gets full control of your \(venue) balances."] : [])
+            warnings: add ? [CriticalRisk.intentsKey(venue: venue).warning] : [],
+            criticalRisks: add ? [CriticalRisk.intentsKey(venue: venue)] : [])
     }
 
     // MARK: NEAR Intents (signed messages)
@@ -633,6 +661,7 @@ enum Recognizers {
         let deadline = message["deadline"] as? String
 
         var sections: [DisplaySection] = []
+        var criticalRisks: [CriticalRisk] = []
         var warnings: [String] = []
         var amounts: [TokenAmount] = []
         var single: (title: String, symbol: DisplaySymbol, highlight: Highlight?)?
@@ -730,7 +759,11 @@ enum Recognizers {
                 fields.append(DisplayField(add ? "New key" : "Key", key, style: .monospace))
                 title = add ? "Add a key to your \(venue) account" : "Remove a key from your \(venue) account"
                 symbol = add ? .addKey : .deleteKey
-                if add { warnings.append("The new key gets full control of your \(venue) balances.") }
+                if add {
+                    let risk = CriticalRisk.intentsKey(venue: venue)
+                    warnings.append(risk.warning)
+                    if !criticalRisks.contains(risk) { criticalRisks.append(risk) }
+                }
             default:
                 known = Set(intent.keys)
                 fields.append(DisplayField("Details", prettyJSON(intent), style: .code))
@@ -778,7 +811,8 @@ enum Recognizers {
             symbol: single?.symbol ?? (intents.isEmpty ? .message : .multiple),
             highlight: single?.highlight,
             sections: [overview] + sections + [details],
-            warnings: warnings)
+            warnings: warnings,
+            criticalRisks: criticalRisks)
     }
 
     // MARK: Helpers

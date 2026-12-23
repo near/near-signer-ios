@@ -3,14 +3,16 @@ import SwiftUI
 /// Walkthrough for using NEAR Signer from websites: the request comes in through the camera as
 /// QR codes and the answer goes back as one, with no radio. Shown after the first wallet is added,
 /// and from How to connect. Ledger Mode, for apps that offer only Ledger, is one link away on the
-/// last page rather than a page of its own: most people never need it.
+/// fourth page rather than a page of its own: most people never need it. The last page offers a
+/// made-up request to answer, before one that counts.
 struct ConnectIntroView: View {
     @Environment(\.dismiss) private var dismiss
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var page = 0
     @State private var showsLedger = false
+    @State private var practices = false
 
-    private static let pageCount = 4
+    private static let pageCount = 5
 
     private var isLastPage: Bool { page == ConnectIntroView.pageCount - 1 }
 
@@ -24,8 +26,11 @@ struct ConnectIntroView: View {
                     // On every page, the last included: removing it collapses the bar and the
                     // whole page jumps up.
                     ToolbarItem(placement: .topBarTrailing) {
-                        Button("Skip") { dismiss() }
+                        Button(isLastPage ? "Not Now" : "Skip") { dismiss() }
                     }
+                }
+                .navigationDestination(isPresented: $practices) {
+                    PracticeView { dismiss() }
                 }
         }
         .sheet(isPresented: $showsLedger) { LedgerModeSheet() }
@@ -53,23 +58,52 @@ struct ConnectIntroView: View {
                 .tag(2)
 
                 IntroPage(title: "Show the answer back",
-                          text: "Turn this phone around to face the computer's camera. The camera window on the computer closes by itself once it has read the code.",
+                          text: "Turn the phone to face the computer's camera. The camera window on the computer closes by itself once it has read the code.",
                           ledgerLink: { showsLedger = true }) {
                     AnswerCodeIllustration()
                 }
                 .tag(3)
+
+                IntroPage(title: "Try one before it counts",
+                          text: "See what a request looks like and answer it. No account is used and nothing is signed.") {
+                    VStack(spacing: 12) {
+                        PracticeStrip()
+                        ApprovalIllustration(amount: "5 NEAR", recipient: "practice.near")
+                    }
+                }
+                .tag(4)
             }
-            .tabViewStyle(.page(indexDisplayMode: .always))
-            .indexViewStyle(.page(backgroundDisplayMode: .always))
+            .tabViewStyle(.page(indexDisplayMode: .never))
+
+            // The system's own dots mark the current page in white, which is lost on this background.
+            HStack(spacing: 6) {
+                ForEach(0 ..< ConnectIntroView.pageCount, id: \.self) { index in
+                    Capsule()
+                        .fill(index == page ? Color.accentColor : Color.secondary.opacity(0.35))
+                        .frame(width: index == page ? 18 : 6, height: 6)
+                }
+            }
+            .padding(.top, 6)
+            .animation(reduceMotion ? nil : .snappy, value: page)
+            .accessibilityElement()
+            .accessibilityLabel("Page \(page + 1) of \(ConnectIntroView.pageCount)")
+            .accessibilityAdjustableAction { direction in
+                switch direction {
+                case .increment: page = min(page + 1, ConnectIntroView.pageCount - 1)
+                case .decrement: page = max(page - 1, 0)
+                @unknown default: break
+                }
+            }
 
             Button {
                 if isLastPage {
-                    dismiss()
+                    practices = true
                 } else {
                     withSignerAnimation(reduceMotion) { page += 1 }
                 }
             } label: {
-                Text(isLastPage ? "Got it" : "Next")
+                Text(isLastPage ? "Try a Practice Request" : "Next")
+                    .lineLimit(2)
                     .frame(maxWidth: .infinity)
             }
             .mainActionButton()
@@ -94,6 +128,9 @@ private struct IntroPage<Illustration: View>: View {
                 illustration()
                     .frame(maxWidth: 320)
                     .frame(minHeight: 220)
+                    // A drawing of a screen: its words would break apart at the largest sizes, and
+                    // push the explanation below, which does grow, out of sight.
+                    .dynamicTypeSize(...DynamicTypeSize.xLarge)
                     .accessibilityHidden(true)
                 VStack(spacing: 12) {
                     Text(title)
@@ -128,6 +165,7 @@ private struct LedgerModeSheet: View {
                 VStack(spacing: 28) {
                     LedgerStandInIllustration()
                         .frame(maxWidth: 320)
+                        .dynamicTypeSize(...DynamicTypeSize.xLarge)
                         .accessibilityHidden(true)
                     VStack(spacing: 12) {
                         Text("Only got a Ledger option?")
@@ -209,7 +247,7 @@ private struct WalletPickerIllustration: View {
                     .padding(.horizontal, 8)
                     .padding(.vertical, 4)
                     .background(Color.accentColor, in: Capsule())
-                    .foregroundStyle(.white)
+                    .foregroundStyle(Palette.onAccent)
             }
             .padding(10)
             .background(Color.accentColor.opacity(0.12), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
@@ -302,7 +340,7 @@ private struct BluetoothChooserIllustration: View {
                     .padding(.horizontal, 18)
                     .padding(.vertical, 7)
                     .background(Color.accentColor, in: Capsule())
-                    .foregroundStyle(.white)
+                    .foregroundStyle(Palette.onAccent)
             }
         }
         .card(padding: 16)
@@ -310,44 +348,29 @@ private struct BluetoothChooserIllustration: View {
     }
 }
 
-/// The computer's screen with the loop of codes, and this phone reading it.
+/// The home screen's panel, with the computer's code in its viewfinder.
 private struct CameraScanIllustration: View {
     var body: some View {
-        HStack(spacing: 14) {
-            VStack(spacing: 8) {
-                HStack(spacing: 6) {
-                    ForEach(0..<2, id: \.self) { _ in
-                        Image(systemName: "qrcode")
-                            .font(.system(size: 30))
-                    }
-                }
+        VStack(spacing: 18) {
+            Image(systemName: "qrcode")
+                .font(.system(size: 72))
                 .foregroundStyle(.black)
-                .padding(10)
-                .background(.white, in: RoundedRectangle(cornerRadius: 8, style: .continuous))
-                .overlay {
-                    RoundedRectangle(cornerRadius: 8, style: .continuous).strokeBorder(Color(uiColor: .separator))
+                .padding(12)
+                .background(.white, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+                .padding(18)
+                .background {
+                    ScanReticle.Corners(arm: 26, radius: 12)
+                        .stroke(Palette.onScanPanel, style: StrokeStyle(lineWidth: 4, lineCap: .round, lineJoin: .round))
                 }
-                Text("Computer")
-                    .font(.caption.weight(.semibold))
-                    .foregroundStyle(.secondary)
-            }
-            Image(systemName: "camera.viewfinder")
-                .font(.title2)
-                .foregroundStyle(Color.accentColor)
-            VStack(spacing: 8) {
-                AppMark(size: 72)
-                HStack(spacing: 6) {
-                    Image(systemName: "qrcode.viewfinder")
-                    Text("Scan Code")
-                }
-                .font(.caption.weight(.semibold))
-                .padding(.horizontal, 10)
-                .padding(.vertical, 4)
-                .background(Color.accentColor.opacity(0.14), in: Capsule())
-                .foregroundStyle(Color.accentColor)
-                .fixedSize(horizontal: true, vertical: false)
-            }
+            Text("Scan Code")
+                .font(.headline)
+                .foregroundStyle(Palette.onScanButton)
+                .padding(.vertical, 12)
+                .frame(maxWidth: .infinity)
+                .background(Palette.onScanPanel, in: Capsule())
         }
+        .padding(20)
+        .background(Palette.scanPanel, in: RoundedRectangle(cornerRadius: 32, style: .continuous))
     }
 }
 
@@ -373,18 +396,30 @@ private struct AnswerCodeIllustration: View {
 
 /// A miniature of the approval screen.
 private struct ApprovalIllustration: View {
+    var amount = "1.5 NEAR"
+    var recipient = "bob.near"
+
     var body: some View {
-        VStack(spacing: 14) {
-            Image("token-near")
-                .resizable()
-                .scaledToFit()
-                .frame(width: 44, height: 44)
-            VStack(spacing: 2) {
-                Text("Send 1.5 NEAR")
-                    .font(.title3.bold())
-                Text("to bob.near")
-                    .font(.subheadline)
+        VStack(alignment: .leading, spacing: 12) {
+            VStack(alignment: .leading, spacing: 2) {
+                Text("Send")
+                    .font(.subheadline.weight(.medium))
                     .foregroundStyle(.secondary)
+                HStack(spacing: 8) {
+                    Image("token-near")
+                        .resizable()
+                        .scaledToFit()
+                        .frame(width: 30, height: 30)
+                    Text(amount)
+                        .font(.title.bold())
+                }
+            }
+            VStack(alignment: .leading, spacing: 2) {
+                Text("to")
+                    .font(.subheadline.weight(.medium))
+                    .foregroundStyle(.secondary)
+                Text(recipient)
+                    .font(.title2.bold())
             }
             // The approval screen's own button styles, so the picture matches it on every system.
             HStack(spacing: 10) {

@@ -12,48 +12,48 @@ struct HomeView: View {
         SecureKeyVault.hasBiometrics ? SecureKeyVault.biometryName : "your passcode"
     }
 
-    /// Opens a history entry. Account rows already navigate by plain UUID.
-    private struct RecordLink: Hashable {
-        let id: UUID
+    /// The screens behind the two buttons next to the wallet's name.
+    private enum Screen: Hashable {
+        case history
+        case settings
+        case security
+    }
+
+    @State private var path = NavigationPath()
+    @State private var height: CGFloat = 0
+    /// The scan screen is up, or on its way back into the panel.
+    @State private var showsScanner = false
+    /// The scan panel and its viewfinder on the screen: where the scan screen grows from.
+    @State private var panelFrame = CGRect.zero
+    @State private var finderFrame = CGRect.zero
+    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
+
+    /// On a small screen (an iPhone SE), in landscape and at the largest text sizes the camera's
+    /// panel is only its buttons, so the accounts keep most of the screen.
+    private var isPanelCompact: Bool { height < 700 || dynamicTypeSize.isAccessibilitySize }
+
+    /// What was asked last, without the one the result row above already shows.
+    private var recent: [HistoryRecord] {
+        Array(model.history.lazy.filter { $0.id != model.lastResult?.id }.prefix(3))
     }
 
     enum Sheet: String, Identifiable {
         case addAccount
         case guide
         case intro
-        case scan
-        case security
         case wallets
 
         var id: String { rawValue }
     }
 
     var body: some View {
-        NavigationStack {
+        NavigationStack(path: $path) {
             List {
-                // The wallet's name is the title and the wallet switcher: a large title can't
-                // carry a menu on iOS 26, so this header draws it.
-                Section {} header: {
-                    WalletTitleMenu(model: model, manage: { sheet = .wallets })
-                }
-
-                // What's left of the security checklist, in words; gone once it's all done.
-                if !model.securityComplete {
+                if let result = model.lastResult {
                     Section {
-                        Button {
-                            sheet = .security
-                        } label: {
-                            SecurityReminderRow(stepsLeft: model.securityItems.filter { !$0.done }.count)
+                        NavigationLink(value: RecordLink(id: result.id)) {
+                            LastResultRow(record: result, onDismiss: { model.dismissLastResult() })
                         }
-                        .foregroundStyle(.primary)
-                    }
-                }
-
-                // The camera first: it needs no radio (README "Camera transfer").
-                Section {
-                    ScanCard(showGuide: { sheet = .guide }) {
-                        model.startCameraTransfer()
-                        sheet = .scan
                     }
                 }
 
@@ -68,22 +68,6 @@ struct HomeView: View {
                         Text("Ledger Mode")
                     }
                     .transition(reduceMotion ? .opacity : .move(edge: .top).combined(with: .opacity))
-                }
-
-                if let result = model.lastResult {
-                    Section {
-                        NavigationLink(value: RecordLink(id: result.id)) {
-                            LastResultRow(record: result, onDismiss: { model.dismissLastResult() })
-                        }
-                    }
-                } else if let last = model.history.first {
-                    Section {
-                        NavigationLink(value: RecordLink(id: last.id)) {
-                            HistoryRow(record: last, accountName: model.accountLabel(for: last))
-                        }
-                    } header: {
-                        Text("Last request")
-                    }
                 }
 
                 Section {
@@ -109,6 +93,34 @@ struct HomeView: View {
                     }
                 }
 
+                // What's left of the security checklist, in words; gone once it's all done.
+                if !model.securityComplete {
+                    Section {
+                        NavigationLink(value: Screen.security) {
+                            SecurityReminderRow(stepsLeft: model.securityItems.filter { !$0.done }.count)
+                        }
+                    }
+                }
+
+                if !recent.isEmpty {
+                    Section {
+                        ForEach(recent) { record in
+                            NavigationLink(value: RecordLink(id: record.id)) {
+                                HistoryRow(record: record, accountName: model.accountLabel(for: record))
+                            }
+                        }
+                    } header: {
+                        HStack {
+                            Text("Recent requests")
+                            Spacer()
+                            Button("See all") { path.append(Screen.history) }
+                                .font(.subheadline)
+                                .textCase(nil)
+                                .accessibilityLabel("See all requests")
+                        }
+                    }
+                }
+
                 #if DEBUG
                 Section {
                     Menu {
@@ -123,7 +135,33 @@ struct HomeView: View {
                 }
                 #endif
             }
+            .topBar { header }
+            // The camera is what the app is for, so it stays under the thumb: no radio needed
+            // (README "Camera transfer").
+            .safeAreaInset(edge: .bottom, spacing: 0) {
+                VStack(spacing: 8) {
+                    UndoBar(model: model)
+                    ScanPanel(isCompact: isPanelCompact, showGuide: { sheet = .guide },
+                              panelMoved: { panelFrame = $0 }, finderMoved: { finderFrame = $0 }) {
+                        model.startCameraTransfer()
+                        showsScanner = true
+                    }
+                    // The scan screen carries a copy of it while it is up.
+                    .opacity(showsScanner && !reduceMotion ? 0 : 1)
+                }
+                .frame(maxWidth: .infinity)
+                // The page's own color down to the edge, so no line of the list shows around it.
+                .background(Color(uiColor: .systemGroupedBackground))
+            }
+            .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { height = $0 }
             .navigationTitle(model.activeWallet?.name ?? "NEAR Signer")
+            .navigationDestination(for: Screen.self) { screen in
+                switch screen {
+                case .history: HistoryView(model: model)
+                case .settings: SettingsView(model: model)
+                case .security: SecurityView(model: model)
+                }
+            }
             .navigationDestination(for: UUID.self) { id in
                 AccountDetailView(model: model, accountID: id)
             }
@@ -151,17 +189,16 @@ struct HomeView: View {
                     ConnectGuideView(ledgerMode: ledgerModeBinding)
                 case .intro:
                     ConnectIntroView()
-                case .scan:
-                    ScanView(model: model)
-                case .security:
-                    NavigationStack {
-                        SecurityView(model: model)
-                            .toolbar {
-                                ToolbarItem(placement: .confirmationAction) {
-                                    CloseButton { self.sheet = nil }
-                                }
-                            }
-                    }
+                }
+            }
+        }
+        .accessibilityHidden(showsScanner)
+        .overlay {
+            if showsScanner {
+                ScanCover(model: model, origin: panelFrame, finder: isPanelCompact ? nil : finderFrame) {
+                    ScanPanel(isCompact: isPanelCompact, showsFinder: false, showGuide: {}, scan: {})
+                } closed: {
+                    showsScanner = false
                 }
             }
         }
@@ -169,6 +206,20 @@ struct HomeView: View {
 }
 
 extension HomeView {
+    /// The wallet's name is the title and the wallet switcher: a large title can't carry a menu on
+    /// iOS 26, so this header draws it. It stays put while the list scrolls. Like the system's bars
+    /// it stops growing at the largest text sizes, where it would take the accounts' room.
+    private var header: some View {
+        HStack(spacing: 8) {
+            WalletTitleMenu(model: model, manage: { sheet = .wallets })
+            HeaderButton(title: "History", symbol: "clock") { path.append(Screen.history) }
+            HeaderButton(title: "Settings", symbol: "gearshape") { path.append(Screen.settings) }
+        }
+        .dynamicTypeSize(...DynamicTypeSize.accessibility1)
+        .padding(.horizontal, 20)
+        .padding(.vertical, 8)
+    }
+
     private func setLedgerMode(_ on: Bool) {
         withSignerAnimation(reduceMotion) { model.setBluetoothEnabled(on) }
     }
@@ -205,6 +256,8 @@ struct WalletTitleMenu: View {
                 Text(model.activeWallet?.name ?? "NEAR Signer")
                     .font(.largeTitle.bold())
                     .lineLimit(2)
+                    .minimumScaleFactor(0.7)
+                    .multilineTextAlignment(.leading)
                 Image(systemName: "chevron.down")
                     .font(.title3.weight(.semibold))
                     .foregroundStyle(Color.accentColor)
@@ -215,9 +268,6 @@ struct WalletTitleMenu: View {
         }
         // Black like a title, not tinted like a button; level with where the system draws one.
         .tint(.primary)
-        .textCase(nil)
-        .padding(.leading, -20)
-        .padding(.bottom, -8)
         .accessibilityLabel("\(model.activeWallet?.name ?? "NEAR Signer"), wallet")
         .accessibilityHint("Switches between wallets.")
         .accessibilityAddTraits(.isHeader)
@@ -242,11 +292,6 @@ struct SecurityReminderRow: View {
                     .font(.footnote)
                     .foregroundStyle(.secondary)
             }
-            Spacer(minLength: 0)
-            Image(systemName: "chevron.right")
-                .font(.footnote.weight(.semibold))
-                .foregroundStyle(.tertiary)
-                .accessibilityHidden(true)
         }
         .accessibilityElement(children: .combine)
         .accessibilityHint("Opens the security checklist.")
@@ -366,36 +411,90 @@ struct ConnectionCard: View {
 
 // MARK: - Scan
 
-/// The home screen's first card: what to do on the computer, and one big button.
-struct ScanCard: View {
+/// The camera's panel at the bottom of the home screen: a viewfinder with what to do on the
+/// computer in it, and one big button.
+struct ScanPanel: View {
+    let isCompact: Bool
+    /// Off in the copy on the scan screen, where the viewfinder travels by itself.
+    var showsFinder = true
     let showGuide: () -> Void
+    /// Where the panel and its viewfinder are on the screen.
+    var panelMoved: (CGRect) -> Void = { _ in }
+    var finderMoved: (CGRect) -> Void = { _ in }
     let scan: () -> Void
 
+    static let radius: CGFloat = 32
+    /// The page's margin beside the panel.
+    static let margin: CGFloat = 12
+
     var body: some View {
-        VStack(alignment: .leading, spacing: 14) {
-            VStack(alignment: .leading, spacing: 4) {
-                Text("Connect your computer")
-                    .font(.headline)
+        VStack(spacing: isCompact ? 4 : 14) {
+            if !isCompact {
                 Text("Choose NEAR Signer on the website, then scan its code.")
-                    .font(.subheadline)
-                    .foregroundStyle(.secondary)
+                    .font(.body.weight(.medium))
+                    .foregroundStyle(.white)
+                    .multilineTextAlignment(.center)
                     .fixedSize(horizontal: false, vertical: true)
+                    .padding(.horizontal, 20)
+                    .padding(.vertical, 24)
+                    .frame(maxWidth: 270)
+                    .background {
+                        ScanReticle.Corners(arm: 26, radius: 12)
+                            .stroke(Palette.onScanPanel, style: StrokeStyle(lineWidth: 4, lineCap: .round, lineJoin: .round))
+                            .opacity(showsFinder ? 1 : 0)
+                    }
+                    .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { finderMoved($0) }
             }
             Button(action: scan) {
-                Label("Scan Code", systemImage: "camera.viewfinder")
+                Text("Scan Code")
                     .font(.headline)
-                    // In a List row the icon takes the accent tint, green on the green button:
-                    // invisible, yet still taking room and pushing the text off center.
-                    .foregroundStyle(.white)
+                    .foregroundStyle(Palette.onScanButton)
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.6)
                     .frame(maxWidth: .infinity)
             }
-            .mainActionButton()
-            Button("How to connect", action: showGuide)
-                .font(.subheadline)
-                .frame(maxWidth: .infinity)
-                .buttonStyle(.borderless)
+            .buttonStyle(.borderedProminent)
+            .buttonBorderShape(.capsule)
+            .controlSize(.large)
+            .tint(Palette.onScanPanel)
+            Button(action: showGuide) {
+                Text("How to connect")
+                    .font(.subheadline.weight(.medium))
+                    .foregroundStyle(.white.opacity(0.85))
+                    .frame(maxWidth: .infinity, minHeight: 44)
+                    .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
         }
-        .padding(.vertical, 6)
+        .padding(.horizontal, 20)
+        .padding(.top, isCompact ? 16 : 24)
+        .padding(.bottom, 4)
+        .frame(maxWidth: 520)
+        .background(Palette.scanPanel, in: RoundedRectangle(cornerRadius: ScanPanel.radius, style: .continuous))
+        .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { panelMoved($0) }
+        .padding(.horizontal, ScanPanel.margin)
+    }
+}
+
+/// A round button beside the wallet's name.
+private struct HeaderButton: View {
+    let title: String
+    let symbol: String
+    let action: () -> Void
+
+    var body: some View {
+        Button(action: action) {
+            Image(systemName: symbol)
+                .font(.system(size: 19, weight: .medium))
+                .foregroundStyle(Color.primary)
+                .frame(width: 44, height: 44)
+                .background(Color(uiColor: .tertiarySystemFill), in: Circle())
+                .contentShape(Circle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel(title)
+        // The bar's buttons don't grow with the text size; touching and holding one shows it large.
+        .accessibilityShowsLargeContentViewer { Label(title, systemImage: symbol) }
     }
 }
 
@@ -404,6 +503,10 @@ struct ScanCard: View {
 struct LastResultRow: View {
     let record: HistoryRecord
     let onDismiss: () -> Void
+    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
+
+    /// At the largest text sizes the words get the row's whole width, under the symbol.
+    private var stacks: Bool { dynamicTypeSize.isAccessibilitySize }
 
     /// A camera answer reaches the computer only if its camera read the code, which the phone
     /// can't know.
@@ -424,62 +527,98 @@ struct LastResultRow: View {
     }
 
     var body: some View {
-        HStack(spacing: 12) {
-            Image(systemName: record.outcome.symbol)
-                .font(.title2)
-                .foregroundStyle(record.outcome.color)
-                .frame(width: 32)
-            VStack(alignment: .leading, spacing: 2) {
-                Text(headline)
-                    .font(.subheadline.weight(.semibold))
-                DataText(record.title)
-                    .font(.footnote)
-                    .foregroundStyle(.secondary)
-                    .lineLimit(2)
-                if record.outcome == .failed, let reason = record.failureReason {
-                    DataText(reason)
-                        .font(.footnote)
-                        .foregroundStyle(.red)
-                        .lineLimit(3)
+        Group {
+            if stacks {
+                VStack(alignment: .leading, spacing: 8) {
+                    HStack {
+                        symbol
+                        Spacer()
+                        dismissButton
+                    }
+                    words
+                }
+            } else {
+                HStack(spacing: 12) {
+                    symbol
+                    words
+                    Spacer(minLength: 0)
+                    dismissButton
                 }
             }
-            Spacer(minLength: 0)
-            Button(action: onDismiss) {
-                Image(systemName: "xmark")
-                    .font(.footnote.weight(.bold))
-                    // A plain gray: `.secondary` inside a button is a shade of the green tint.
-                    .foregroundStyle(Color(uiColor: .secondaryLabel))
-                    .frame(width: 28, height: 28)
-                    .background(Color(uiColor: .tertiarySystemFill), in: Circle())
-                    // A small circle, with room around it to tap.
-                    .frame(width: 44, height: 44)
-                    .contentShape(Rectangle())
-            }
-            // Borderless, so the button keeps its own taps inside the row's NavigationLink.
-            .buttonStyle(.borderless)
-            .accessibilityLabel("Dismiss")
         }
         .accessibilityAction(named: "Dismiss", onDismiss)
+    }
+
+    private var symbol: some View {
+        Image(systemName: record.outcome.symbol)
+            .font(.title2)
+            .foregroundStyle(record.outcome.color)
+            .frame(width: 32)
+    }
+
+    private var words: some View {
+        VStack(alignment: .leading, spacing: 2) {
+            Text(headline)
+                .font(.subheadline.weight(.semibold))
+            DataText(record.title)
+                .font(.footnote)
+                .foregroundStyle(.secondary)
+                .lineLimit(stacks ? nil : 2)
+            if record.outcome == .failed, let reason = record.failureReason {
+                DataText(reason)
+                    .font(.footnote)
+                    .foregroundStyle(Palette.criticalText)
+                    .lineLimit(stacks ? nil : 3)
+            }
+        }
+    }
+
+    private var dismissButton: some View {
+        Button(action: onDismiss) {
+            Image(systemName: "xmark")
+                .font(.footnote.weight(.bold))
+                // A plain gray: `.secondary` inside a button is a shade of the green tint.
+                .foregroundStyle(Color(uiColor: .secondaryLabel))
+                .frame(width: 28, height: 28)
+                .background(Color(uiColor: .tertiarySystemFill), in: Circle())
+                // A small circle, with room around it to tap.
+                .frame(width: 44, height: 44)
+                .contentShape(Rectangle())
+        }
+        // Borderless, so the button keeps its own taps inside the row's NavigationLink.
+        .buttonStyle(.borderless)
+        .accessibilityLabel("Dismiss")
     }
 }
 
 struct AccountRow: View {
     let account: Account
+    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
+
+    /// At the largest text sizes everything stacks and wraps, so no name is cut.
+    private var stacks: Bool { dynamicTypeSize.isAccessibilitySize }
 
     var body: some View {
-        HStack(spacing: 12) {
+        let row = stacks ? AnyLayout(VStackLayout(alignment: .leading, spacing: 8)) : AnyLayout(HStackLayout(spacing: 12))
+        let line = stacks ? AnyLayout(VStackLayout(alignment: .leading, spacing: 2)) : AnyLayout(HStackLayout(spacing: 4))
+        row {
             AccountAvatar(account: account)
             VStack(alignment: .leading, spacing: 2) {
-                Text(account.name)
+                // The NEAR name when there is one: it's what websites and other people see.
+                DataText(account.accountId ?? account.name)
                     .font(.body.weight(.semibold))
+                    .lineLimit(stacks ? nil : 1)
+                    .truncationMode(.middle)
                 // The kind first, so a renamed account still says what it is.
-                HStack(spacing: 4) {
+                line {
                     Text(account.keyType == .mlDsa65 ? "Quantum-safe" : "Classic")
-                    Text("·")
-                        .accessibilityHidden(true)
-                    if let accountId = account.accountId {
-                        Text(accountId)
-                            .lineLimit(1)
+                    if !stacks {
+                        Text("·")
+                            .accessibilityHidden(true)
+                    }
+                    if account.accountId != nil {
+                        Text(account.name)
+                            .lineLimit(stacks ? nil : 1)
                             .truncationMode(.middle)
                     } else {
                         Text(account.shortAddress)

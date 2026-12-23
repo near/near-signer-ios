@@ -347,7 +347,7 @@ final class OpticalTests: XCTestCase {
         let history = HistoryStore(fileURL: nil)
         let service = SignerService(vault: InMemoryKeyVault(material: key), presenter: presenter, history: history)
         let result = await service.sign(kind: try XCTUnwrap(decoded.signKind), path: decoded.path, payload: decoded.payload,
-                                        transport: "Camera")
+                                        transport: "Camera", cameraSession: receiver.sessionId)
         let signature = try result.get()
         let response = OpticalResponse(sessionId: try XCTUnwrap(receiver.sessionId), status: .ok, result: signature)
         XCTAssertEqual(presenter.shown.first?.display.title, "Send usdc.testnet tokens to bob.testnet")
@@ -365,6 +365,7 @@ final class OpticalTests: XCTestCase {
         #endif
         let records = await history.all()
         XCTAssertEqual(records.first?.transport, "Camera")
+        XCTAssertEqual(records.first?.cameraAnswer, response, "the history can show the same code again")
 
         // A public key request through the same path.
         let keyRequest = OpticalRequest(kind: .publicKey, path: .ledgerDefault, payload: Data())
@@ -378,5 +379,42 @@ final class OpticalTests: XCTestCase {
         XCTAssertEqual(PublicKey.ed25519(exported).description, Fixtures.ledgerPublicKey)
         let keyResponse = OpticalResponse(sessionId: 2, status: .ok, result: exported)
         XCTAssertEqual(OpticalResponse(text: keyResponse.groupedText)?.result, exported)
+    }
+
+    // MARK: Showing an answer again
+
+    func testTheHistoryShowsACameraAnswerAgain() async throws {
+        let payload = Data(base64Encoded: try XCTUnwrap(Fixtures.transactions.first { $0.name == "functionCall" }).borsh)!
+        let history = HistoryStore(fileURL: nil)
+        let service = SignerService(vault: InMemoryKeyVault(material: key), presenter: ScriptedPresenter(answers: [true, true, false]),
+                                    history: history)
+        let exported = try await service.publicKey(path: .ledgerDefault, display: true, transport: "Camera", cameraSession: 7).get()
+        var last = await history.all().first
+        XCTAssertEqual(last?.cameraAnswer, OpticalResponse(sessionId: 7, status: .ok, result: exported))
+
+        // It survives the file, and is only for the camera: over Bluetooth there is no code.
+        let stored = try JSONDecoder().decode(HistoryRecord.self, from: JSONEncoder().encode(try XCTUnwrap(last)))
+        XCTAssertEqual(stored.cameraAnswer, last?.cameraAnswer)
+        _ = try await service.sign(kind: .transaction, path: .ledgerDefault, payload: payload, transport: "Bluetooth").get()
+        last = await history.all().first
+        XCTAssertEqual(last?.outcome, .approved)
+        XCTAssertNil(last?.cameraAnswer)
+
+        // Nothing was signed for a request turned down.
+        _ = await service.sign(kind: .transaction, path: .ledgerDefault, payload: payload, transport: "Camera", cameraSession: 8)
+        last = await history.all().first
+        XCTAssertEqual(last?.outcome, .rejected)
+        XCTAssertNil(last?.cameraAnswer)
+    }
+
+    func testAStoredSignatureIsReadStrictly() {
+        for signature in [Signature.ed25519(Data(repeating: 9, count: 64)), .mlDsa65(Data(repeating: 9, count: 3309))] {
+            XCTAssertEqual(Signature(string: signature.description), signature)
+        }
+        let short = Base58.encode(Data(repeating: 9, count: 63))
+        let whole = Base58.encode(Data(repeating: 9, count: 64))
+        for text in ["", "ed25519", "ed25519:", "ed25519:\(short)", "ml-dsa-65:\(whole)", "ed25519:0\(whole)"] {
+            XCTAssertNil(Signature(string: text), text)
+        }
     }
 }

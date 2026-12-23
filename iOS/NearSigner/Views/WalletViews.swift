@@ -6,89 +6,106 @@ import SwiftUI
 struct WalletsView: View {
     let model: AppModel
     @Environment(\.dismiss) private var dismiss
+
+    var body: some View {
+        NavigationStack {
+            WalletListView(model: model, close: { dismiss() })
+                .toolbar {
+                    ToolbarItem(placement: .confirmationAction) {
+                        CloseButton { dismiss() }
+                    }
+                }
+        }
+    }
+}
+
+/// The list itself: in a sheet from the wallet's name, or pushed from Settings.
+struct WalletListView: View {
+    let model: AppModel
+    /// Closes the sheet the list is in; nil where it was pushed, and goes back.
+    var close: (() -> Void)?
+    @Environment(\.dismiss) private var dismiss
     @State private var renaming: Wallet?
     @State private var draftName = ""
     @State private var removing: Wallet?
 
     var body: some View {
-        NavigationStack {
-            List {
-                Section {
-                    ForEach(model.wallets.wallets) { wallet in
-                        HStack(spacing: 12) {
-                            Button {
-                                model.setActiveWallet(wallet.id)
-                                dismiss()
-                            } label: {
-                                WalletRow(wallet: wallet, isActive: wallet.id == model.activeWallet?.id)
-                                    .contentShape(Rectangle())
-                            }
-                            .buttonStyle(.borderless)
-                            .foregroundStyle(Color.primary)
-
-                            Menu {
-                                Button("Rename", systemImage: "pencil") {
-                                    draftName = wallet.name
-                                    renaming = wallet
-                                }
-                                Button("Remove from this phone", systemImage: "trash", role: .destructive) {
-                                    removing = wallet
-                                }
-                            } label: {
-                                Image(systemName: "ellipsis.circle")
-                                    .font(.title3)
-                                    .foregroundStyle(.secondary)
-                                    .frame(minWidth: 44, minHeight: 44)
-                                    .contentShape(Rectangle())
-                            }
-                            .buttonStyle(.borderless)
-                            .accessibilityLabel("Options for \(wallet.name)")
+        List {
+            Section {
+                ForEach(model.wallets.wallets) { wallet in
+                    HStack(spacing: 12) {
+                        Button {
+                            model.setActiveWallet(wallet.id)
+                            leave()
+                        } label: {
+                            WalletRow(wallet: wallet, isActive: wallet.id == model.activeWallet?.id)
+                                .contentShape(Rectangle())
                         }
-                    }
-                } footer: {
-                    Text("Computers connect to the selected wallet. Each recovery phrase, private key or phone-only key is a separate wallet.")
-                }
+                        .buttonStyle(.borderless)
+                        .foregroundStyle(Color.primary)
 
-                Section {
-                    NavigationLink {
-                        AddWalletView(model: model, onFinished: { dismiss() })
-                    } label: {
-                        Label("Add wallet", systemImage: "plus.circle.fill")
+                        Menu {
+                            Button("Rename", systemImage: "pencil") {
+                                draftName = wallet.name
+                                renaming = wallet
+                            }
+                            Button("Remove from this phone", systemImage: "trash", role: .destructive) {
+                                removing = wallet
+                            }
+                        } label: {
+                            Image(systemName: "ellipsis.circle")
+                                .font(.title3)
+                                .foregroundStyle(.secondary)
+                                .frame(minWidth: 44, minHeight: 44)
+                                .contentShape(Rectangle())
+                        }
+                        .buttonStyle(.borderless)
+                        .accessibilityLabel("Options for \(wallet.name)")
                     }
                 }
+            } footer: {
+                Text("Computers connect to the selected wallet. Each recovery phrase, private key or phone-only key is a separate wallet.")
             }
-            .navigationTitle("Wallets")
-            .navigationBarTitleDisplayMode(.inline)
-            .toolbar {
-                ToolbarItem(placement: .confirmationAction) {
-                    CloseButton { dismiss() }
+
+            Section {
+                NavigationLink {
+                    AddWalletView(model: model, onFinished: { leave() })
+                } label: {
+                    Label("Add wallet", systemImage: "plus.circle.fill")
                 }
-            }
-            .alert("Rename wallet", isPresented: Binding(
-                get: { renaming != nil }, set: { if !$0 { renaming = nil } }
-            )) {
-                TextField("Name", text: $draftName)
-                Button("Save") {
-                    if let wallet = renaming, !draftName.trimmingCharacters(in: .whitespaces).isEmpty {
-                        model.renameWallet(wallet.id, to: draftName)
-                    }
-                }
-                Button("Cancel", role: .cancel) {}
-            }
-            .alert(removing.map { "Remove \($0.name)?" } ?? "", isPresented: Binding(
-                get: { removing != nil }, set: { if !$0 { removing = nil } }
-            )) {
-                Button("Remove", role: .destructive) {
-                    guard let wallet = removing else { return }
-                    Task {
-                        if await !model.removeWallet(wallet.id) { dismiss() }
-                    }
-                }
-                Button("Cancel", role: .cancel) {}
-            } message: {
-                Text(removing.map { Self.removalWarning(for: $0) } ?? "")
             }
         }
+        .navigationTitle("Wallets")
+        .navigationBarTitleDisplayMode(.inline)
+        .alert("Rename wallet", isPresented: Binding(
+            get: { renaming != nil }, set: { if !$0 { renaming = nil } }
+        )) {
+            TextField("Name", text: $draftName)
+            Button("Save") {
+                if let wallet = renaming, !draftName.trimmingCharacters(in: .whitespaces).isEmpty {
+                    model.renameWallet(wallet.id, to: draftName)
+                }
+            }
+            Button("Cancel", role: .cancel) {}
+        }
+        .alert(removing.map { "Remove \($0.name)?" } ?? "", isPresented: Binding(
+            get: { removing != nil }, set: { if !$0 { removing = nil } }
+        )) {
+            Button("Remove", role: .destructive) {
+                guard let wallet = removing else { return }
+                Task {
+                    if await !model.removeWallet(wallet.id) { leave() }
+                }
+            }
+            Button("Cancel", role: .cancel) {}
+        } message: {
+            Text(removing.map { Self.removalWarning(for: $0) } ?? "")
+        }
+    }
+
+    /// Once a wallet was chosen or added.
+    private func leave() {
+        if let close { close() } else { dismiss() }
     }
 
     /// What removing a wallet destroys, true to its kind: a phone-only key has no copy anywhere.

@@ -2,6 +2,7 @@ import Foundation
 import NearSignerCore
 import Network
 import Observation
+import SwiftUI
 import UIKit
 
 /// Bridges the signer core (which runs off the main thread) to the SwiftUI approval screen.
@@ -35,6 +36,9 @@ final class AppModel {
 
     // Approval
     var pendingRequest: ApprovalRequest?
+    /// The pending request sends tokens to an account that isn't on this phone and that no approved
+    /// transfer in the history went to. Worked out once: old records are decoded for it.
+    private(set) var pendingRecipientIsNew = false
     /// When the pending request is rejected by itself (`approvalTimeout` after it was shown).
     private(set) var pendingDeadline: Date?
     /// A large request that is still arriving (shown with progress and a Cancel button).
@@ -46,6 +50,9 @@ final class AppModel {
 
     // History
     private(set) var history: [HistoryRecord] = []
+    /// The entry just deleted, while Undo can still bring it back. It is off the disk already.
+    private(set) var deletedRecord: HistoryRecord?
+    @ObservationIgnored private var undoWindow: Task<Void, Never>?
 
     // Connection and environment
     private(set) var bleStatus: BLEStatus = .off
@@ -240,6 +247,8 @@ final class AppModel {
         } else {
             transports.stop()
             endReceiving()
+            // Deleted means deleted once the app is left.
+            endUndo()
             if let pending = pendingRequest { resolve(pending.id, approved: false) }
             // The camera stops too. A scanned request with the signer is cancelled, so it is
             // rejected even if it is still being decoded, and its outcome closes the transfer. An
@@ -660,9 +669,18 @@ final class AppModel {
         }
         if let current = pendingRequest { resolve(current.id, approved: false) }
         continuations[request.id] = continuation
+        pendingRecipientIsNew = request.display.recipientId.map {
+            ownAccountLabel(for: $0) == nil && !history.hasApprovedTransfer(to: $0)
+        } ?? false
         pendingRequest = request
         pendingDeadline = Date().addingTimeInterval(TimeInterval(AppModel.approvalTimeout.components.seconds))
-        UINotificationFeedbackGenerator().notificationOccurred(.warning)
+        // The warning is kept for a request that carries one, so it still means something. For the
+        // rest a tap: over the camera, the scan has just given it.
+        if !request.display.criticalRisks.isEmpty || !request.display.otherWarnings.isEmpty {
+            UINotificationFeedbackGenerator().notificationOccurred(.warning)
+        } else if request.transport != "Camera" {
+            UIImpactFeedbackGenerator(style: .medium).impactOccurred()
+        }
         let id = request.id
         Task { [weak self] in
             try? await Task.sleep(for: AppModel.approvalTimeout)
@@ -736,7 +754,8 @@ final class AppModel {
             endReceiving()
         case let .requestFinished(record):
             lastResult = record
-            if record.outcome == .approved {
+            // Through the camera, the answer's own screen gives it as "Signed" lands.
+            if record.outcome == .approved, record.transport != "Camera" {
                 UINotificationFeedbackGenerator().notificationOccurred(.success)
             }
             Task { await reloadHistory() }
@@ -749,16 +768,47 @@ final class AppModel {
         history = await historyStore.all()
     }
 
+    /// How long Undo stays. Much longer with VoiceOver or Switch Control, which take time to get to it.
+    private static var undoDuration: Duration {
+        UIAccessibility.isVoiceOverRunning || UIAccessibility.isSwitchControlRunning ? .seconds(30) : .seconds(6)
+    }
+
+    /// Deletes one entry at once; for a few seconds `undoDelete` can bring it back.
     func deleteHistory(_ record: HistoryRecord) {
         if lastResult?.id == record.id { lastResult = nil }
+        history.removeAll { $0.id == record.id }
+        deletedRecord = record
+        AccessibilityNotification.Announcement("Entry deleted. Undo is at the bottom of the screen.").post()
+        undoWindow?.cancel()
+        undoWindow = Task { [weak self] in
+            try? await Task.sleep(for: AppModel.undoDuration)
+            guard !Task.isCancelled else { return }
+            self?.deletedRecord = nil
+        }
         Task {
             try? await historyStore.delete(id: record.id)
             await reloadHistory()
         }
     }
 
+    func undoDelete() {
+        guard let record = deletedRecord else { return }
+        endUndo()
+        Task {
+            try? await historyStore.restore(record)
+            await reloadHistory()
+        }
+    }
+
+    private func endUndo() {
+        undoWindow?.cancel()
+        undoWindow = nil
+        deletedRecord = nil
+    }
+
     func clearHistory() {
         lastResult = nil
+        endUndo()
         Task {
             try? await historyStore.clear()
             await reloadHistory()
@@ -829,9 +879,11 @@ final class AppModel {
             cameraTask = Task.detached { [weak self] in
                 let result: Result<Data, StatusWord>
                 if let kind = request.signKind {
-                    result = await service.sign(kind: kind, path: request.path, payload: request.payload, transport: "Camera")
+                    result = await service.sign(kind: kind, path: request.path, payload: request.payload, transport: "Camera",
+                                                cameraSession: sessionId)
                 } else {
-                    result = await service.publicKey(path: request.path, display: true, transport: "Camera")
+                    result = await service.publicKey(path: request.path, display: true, transport: "Camera",
+                                                     cameraSession: sessionId)
                 }
                 await self?.cameraFinished(sessionId: sessionId, result)
             }
@@ -870,6 +922,7 @@ final class AppModel {
         case daoProposal = "DAO proposal"
         case daoVote = "DAO vote"
         case nearTransfer = "Send NEAR"
+        case fullAccessKey = "Add a full-access key"
 
         var id: String { rawValue }
     }
@@ -915,6 +968,11 @@ final class AppModel {
         case .nearTransfer:
             kind = .transaction
             payload = transaction("bob.near", [.transfer(deposit: U128(decimal: "1250000000000000000000000")!)])
+        case .fullAccessKey:
+            kind = .transaction
+            let signer = account.accountId ?? "alice.near"
+            payload = transaction(signer, [.addKey(publicKey: .ed25519(Data(repeating: 9, count: 32)),
+                                                   accessKey: AccessKey(nonce: 0, permission: .fullAccess))])
         }
         let service = self.service!
         let path = account.path

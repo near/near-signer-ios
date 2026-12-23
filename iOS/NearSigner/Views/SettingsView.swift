@@ -1,123 +1,112 @@
 import NearSignerCore
 import SwiftUI
 
+/// Pushed from Home.
 struct SettingsView: View {
     let model: AppModel
     @State private var confirmErase = false
     @State private var confirmClear = false
     @State private var showGuide = false
-    @State private var showWallets = false
 
     private var securityDone: Int { model.securityItems.filter(\.done).count }
 
     var body: some View {
-        NavigationStack {
-            Form {
-                // What matters most first: the wallets and how safe they are, then how computers
-                // connect, then how the app looks.
-                Section {
-                    Button {
-                        showWallets = true
+        Form {
+            // What matters most first: the wallets and how safe they are, then how computers
+            // connect, then how the app looks.
+            Section {
+                NavigationLink {
+                    WalletListView(model: model)
+                } label: {
+                    LabeledContent {
+                        Text(String(model.wallets.wallets.count))
                     } label: {
-                        LabeledContent {
-                            // A sheet opens, but the row reads like the links below it.
-                            HStack(spacing: 6) {
-                                Text(String(model.wallets.wallets.count))
-                                Image(systemName: "chevron.right")
-                                    .font(.footnote.weight(.semibold))
-                                    .foregroundStyle(.tertiary)
-                                    .accessibilityHidden(true)
-                            }
-                        } label: {
-                            Label("Wallets", systemImage: "wallet.pass")
-                        }
+                        Label("Wallets", systemImage: "wallet.pass")
                     }
-                    .foregroundStyle(Color.primary)
-                    NavigationLink {
-                        SecurityView(model: model)
+                }
+                NavigationLink {
+                    SecurityView(model: model)
+                } label: {
+                    LabeledContent {
+                        Text("\(securityDone) of \(model.securityItems.count)")
                     } label: {
-                        LabeledContent {
-                            Text("\(securityDone) of \(model.securityItems.count)")
-                        } label: {
-                            Label("Security checklist", systemImage: model.securityComplete ? "checkmark.shield" : "exclamationmark.shield")
-                        }
-                    }
-                    NavigationLink {
-                        AdvancedSettingsView(model: model)
-                    } label: {
-                        Label("Advanced", systemImage: "slider.horizontal.3")
+                        Label("Security checklist", systemImage: model.securityComplete ? "checkmark.shield" : "exclamationmark.shield")
                     }
                 }
-
-                Section {
-                    Toggle(isOn: Binding(get: { model.appLockEnabled },
-                                         set: { value in Task { await model.setAppLock(value) } })) {
-                        Label("Lock app", systemImage: SecureKeyVault.biometrySymbol)
-                    }
-                } header: {
-                    Text("Security")
-                } footer: {
-                    Text("Asks for \(SecureKeyVault.biometryName == "Passcode" ? "your passcode" : "\(SecureKeyVault.biometryName) or your passcode") each time you open NEAR Signer. Computers can't connect until it's unlocked.")
-                }
-
-                Section {
-                    Toggle(isOn: Binding(get: { model.bluetoothEnabled }, set: { model.setBluetoothEnabled($0) })) {
-                        Label("Ledger Mode", systemImage: "antenna.radiowaves.left.and.right")
-                    }
-                    Button {
-                        showGuide = true
-                    } label: {
-                        Label("How to connect", systemImage: "questionmark.circle")
-                    }
-                } header: {
-                    Text("Connection")
-                } footer: {
-                    Text("For apps that ask for a Ledger: your computer finds this phone over Bluetooth while NEAR Signer is open. Scanning codes works without it.")
-                }
-
-                Section("Appearance") {
-                    Picker("Appearance", selection: Binding(get: { model.appearance }, set: { model.setAppearance($0) })) {
-                        ForEach(AppAppearance.allCases) { appearance in
-                            Text(appearance.title).tag(appearance)
-                        }
-                    }
-                    .pickerStyle(.segmented)
-                }
-
-                Section {
-                    Button(HistoryDeletion.action, role: .destructive) { confirmClear = true }
-                        .disabled(model.history.isEmpty)
-                } footer: {
-                    Text("Your accounts aren't affected.")
-                }
-
-                Section {
-                    Button("Remove all wallets from this phone", role: .destructive) { confirmErase = true }
-                } footer: {
-                    Text("Deletes every key from this phone. Wallets can be restored later from their recovery phrases. To remove a single wallet, use Wallets.")
-                }
-
-                Section("About") {
-                    LabeledContent("Version", value: Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "-")
-                    LabeledContent("Works with", value: "Apps that show a QR code, or support Ledger")
+                NavigationLink {
+                    AdvancedSettingsView(model: model)
+                } label: {
+                    Label("Advanced", systemImage: "slider.horizontal.3")
                 }
             }
-            .navigationTitle("Settings")
-            .sheet(isPresented: $showGuide) {
-                ConnectGuideView(ledgerMode: Binding(get: { model.bluetoothEnabled }, set: { model.setBluetoothEnabled($0) }))
+
+            Section {
+                Toggle(isOn: Binding(get: { model.appLockEnabled },
+                                     set: { value in Task { await model.setAppLock(value) } })) {
+                    Label("Lock app", systemImage: SecureKeyVault.biometrySymbol)
+                }
+            } header: {
+                Text("Security")
+            } footer: {
+                Text("Asks for \(SecureKeyVault.biometryName == "Passcode" ? "your passcode" : "\(SecureKeyVault.biometryName) or your passcode") each time you open NEAR Signer. Computers can't connect until it's unlocked.")
             }
-            .sheet(isPresented: $showWallets) { WalletsView(model: model) }
-            .alert("Remove all wallets?", isPresented: $confirmErase) {
-                Button("Remove all", role: .destructive) { Task { await model.removeAllWallets() } }
-                Button("Cancel", role: .cancel) {}
-            } message: {
-                Text("Without every recovery phrase (or a copy of each imported key), the funds in these wallets are lost forever: nobody can recover them.")
+
+            Section {
+                Toggle(isOn: Binding(get: { model.bluetoothEnabled }, set: { model.setBluetoothEnabled($0) })) {
+                    Label("Ledger Mode", systemImage: "antenna.radiowaves.left.and.right")
+                }
+                Button {
+                    showGuide = true
+                } label: {
+                    Label("How to connect", systemImage: "questionmark.circle")
+                }
+            } header: {
+                Text("Connection")
+            } footer: {
+                Text("For apps that ask for a Ledger: your computer finds this phone over Bluetooth while NEAR Signer is open. Scanning codes works without it.")
             }
-            .confirmationDialog(HistoryDeletion.title, isPresented: $confirmClear, titleVisibility: .visible) {
-                Button(HistoryDeletion.action, role: .destructive) { model.clearHistory() }
-            } message: {
-                Text(HistoryDeletion.message)
+
+            Section("Appearance") {
+                Picker("Appearance", selection: Binding(get: { model.appearance }, set: { model.setAppearance($0) })) {
+                    ForEach(AppAppearance.allCases) { appearance in
+                        Text(appearance.title).tag(appearance)
+                    }
+                }
+                .pickerStyle(.segmented)
             }
+
+            Section {
+                Button(HistoryDeletion.action, role: .destructive) { confirmClear = true }
+                    .disabled(model.history.isEmpty)
+            } footer: {
+                Text("Your accounts aren't affected.")
+            }
+
+            Section {
+                Button("Remove all wallets from this phone", role: .destructive) { confirmErase = true }
+            } footer: {
+                Text("Deletes every key from this phone. Wallets can be restored later from their recovery phrases. To remove a single wallet, use Wallets.")
+            }
+
+            Section("About") {
+                LabeledContent("Version", value: Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "-")
+                LabeledContent("Works with", value: "Apps that show a QR code, or support Ledger")
+            }
+        }
+        .navigationTitle("Settings")
+        .sheet(isPresented: $showGuide) {
+            ConnectGuideView(ledgerMode: Binding(get: { model.bluetoothEnabled }, set: { model.setBluetoothEnabled($0) }))
+        }
+        .alert("Remove all wallets?", isPresented: $confirmErase) {
+            Button("Remove all", role: .destructive) { Task { await model.removeAllWallets() } }
+            Button("Cancel", role: .cancel) {}
+        } message: {
+            Text("Without every recovery phrase (or a copy of each imported key), the funds in these wallets are lost forever: nobody can recover them.")
+        }
+        .confirmationDialog(HistoryDeletion.title, isPresented: $confirmClear, titleVisibility: .visible) {
+            Button(HistoryDeletion.action, role: .destructive) { model.clearHistory() }
+        } message: {
+            Text(HistoryDeletion.message)
         }
     }
 }
@@ -204,7 +193,7 @@ struct SecurityView: View {
                     HStack(alignment: .top, spacing: 12) {
                         Image(systemName: item.done ? "checkmark.circle.fill" : "exclamationmark.circle.fill")
                             .font(.title3)
-                            .foregroundStyle(item.done ? Color.green : Color.orange)
+                            .foregroundStyle(item.done ? Color.accentColor : Color.orange)
                             .accessibilityHidden(true)
                         VStack(alignment: .leading, spacing: 2) {
                             Text(item.title)

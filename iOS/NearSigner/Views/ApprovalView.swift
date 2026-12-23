@@ -10,7 +10,6 @@ struct ApprovalView: View {
     /// way cannot approve it. The moment restarts whenever the app comes back to the foreground: a
     /// request can arrive while Control Center or a system alert hides the app.
     @State private var armed = false
-    @State private var shown = false
     /// Goes true as the wait starts, so the light can sweep across Approve during it.
     @State private var arming = false
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -29,23 +28,32 @@ struct ApprovalView: View {
         return account == nil ? "Connect \(accountName)?" : "Share \(accountName)?"
     }
 
+    /// It could cost the whole account: red on top, and Approve has to be held.
+    private var isCritical: Bool { !request.display.criticalRisks.isEmpty }
+
     var body: some View {
         NavigationStack {
             ScrollView {
-                VStack(spacing: 20) {
-                    header
-                    accountCard
-                    // Warnings come before the card: a host controls how tall the card gets (a long
-                    // memo, a big proposal) and could otherwise push them out of sight.
-                    if !request.display.warnings.isEmpty {
-                        VStack(spacing: 10) {
-                            ForEach(request.display.warnings, id: \.self) { warning in
-                                WarningCard(text: warning)
-                            }
-                        }
+                VStack(alignment: .leading, spacing: 20) {
+                    // Warnings come before the request itself: a host controls how tall that gets (a
+                    // long memo, a big proposal) and could otherwise push them out of sight.
+                    if isCritical {
+                        CriticalRiskCard(risks: request.display.criticalRisks)
                     }
-                    if let highlight = request.display.highlight {
-                        HighlightCard(highlight: highlight, ownAccount: model.ownAccountLabel(for:))
+                    ForEach(request.display.otherWarnings, id: \.self) { warning in
+                        WarningCard(text: warning)
+                    }
+                    RequestSentence(display: request.display, title: headline, ownAccount: model.ownAccountLabel(for:))
+                    if model.pendingRecipientIsNew {
+                        WarningCard(text: "New recipient: this phone's history has no earlier transfer to this account. Check every letter.",
+                                    isNotice: true)
+                    }
+                    if request.display.isRelayed {
+                        RelayedBadge()
+                    }
+                    RequestFacts(display: request.display, showsTimeLeft: true) { fromRow }
+                    if case let .dao(action)? = request.display.highlight {
+                        DAOCard(action: action)
                     }
                     if !request.display.extras.isEmpty {
                         SectionCard(section: DisplaySection(title: "Also in this request", fields: request.display.extras))
@@ -53,19 +61,24 @@ struct ApprovalView: View {
                     if request.kind == .publicKey {
                         publicKeyExplanation
                     } else if request.display.highlight == nil {
-                        RequestSectionsView(sections: request.display.primarySections)
+                        RequestSectionsView(sections: request.display.actionsFirst)
                     }
                     TechnicalDetails(request: request)
-                    Text("Approve only if you started this on your computer and everything above looks right.")
-                        .font(.footnote)
-                        .foregroundStyle(.secondary)
-                        .multilineTextAlignment(.center)
+                    if scrollsAdvice {
+                        advice
+                    }
                 }
                 .padding()
             }
             .background(Color(uiColor: .systemGroupedBackground))
             .navigationTitle(navigationTitle)
             .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                // The middle one of the camera transfer's three stages, as on the screens around it.
+                if request.transport == "Camera" {
+                    ToolbarItem(placement: .principal) { StepLabel(step: 2) }
+                }
+            }
             .bottomActionBar { buttons }
         }
         // The request closes by itself; someone who can't see the countdown hears it once.
@@ -79,50 +92,46 @@ struct ApprovalView: View {
         }
     }
 
-    private var header: some View {
-        VStack(spacing: 12) {
-            SymbolBadge(symbol: request.display.symbol, size: 64)
-                .scaleEffect(shown || reduceMotion ? 1 : 0.6)
-                .opacity(shown ? 1 : 0)
-            DataText(headline)
-                .font(.title2.bold())
-                .multilineTextAlignment(.center)
-                .fixedSize(horizontal: false, vertical: true)
-            RequestBadges(network: request.display.network, isRelayed: request.display.isRelayed)
-        }
-        .frame(maxWidth: .infinity)
-        .padding(.top, 8)
-        .onAppear { withSignerAnimation(reduceMotion) { shown = true } }
-    }
-
-    private var accountCard: some View {
-        HStack(spacing: 12) {
-            AccountAvatar(account: account)
-            VStack(alignment: .leading, spacing: 2) {
-                Text(accountCaption)
-                    .font(.caption)
+    /// The account that signs, and the wallet when there are several.
+    private var fromRow: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            HStack(alignment: .firstTextBaseline) {
+                Text(fromLabel)
                     .foregroundStyle(.secondary)
-                DataText(accountName)
-                    .font(.headline)
-                if let signerId = request.signerId {
-                    DataText(signerId)
+                Spacer(minLength: 12)
+                VStack(alignment: .trailing, spacing: 2) {
+                    if let address = request.signerId ?? account?.shortDisplayAddress {
+                        DataText(address)
+                            .font(.callout.weight(.medium))
+                            .multilineTextAlignment(.trailing)
+                    }
+                    DataText(ownerLabel)
                         .font(.footnote)
                         .foregroundStyle(.secondary)
-                        .fixedSize(horizontal: false, vertical: true)
-                } else if let account {
-                    DataText(account.shortDisplayAddress)
-                        .font(account.accountId == nil ? .footnote.monospaced() : .footnote)
-                        .foregroundStyle(.secondary)
-                }
-                if account == nil {
-                    Text("New on this phone. It joins your accounts if you approve.")
-                        .font(.footnote)
-                        .foregroundStyle(.orange)
+                        .multilineTextAlignment(.trailing)
                 }
             }
-            Spacer(minLength: 0)
+            .font(.callout)
+            .accessibilityElement(children: .combine)
+            if account == nil {
+                WarningCard(text: "This account is new on this phone. It joins your accounts if you approve.", isNotice: true)
+            }
         }
-        .card()
+    }
+
+    /// A message doesn't say which of the phone's keys signs it, and may name another account inside.
+    private var fromLabel: String {
+        switch request.kind {
+        case .publicKey: return "Account"
+        case .message: return "Signing with"
+        case .transaction, .delegateAction: return "From"
+        }
+    }
+
+    /// "Account 1", or with several wallets "Account 1 · Savings".
+    private var ownerLabel: String {
+        guard model.wallets.wallets.count > 1, let wallet = target.wallet else { return accountName }
+        return "\(accountName) · \(wallet.name)"
     }
 
     private var publicKeyExplanation: some View {
@@ -138,20 +147,51 @@ struct ApprovalView: View {
     /// At the largest text sizes the buttons stack, Approve on top, so their labels fit.
     private var stacksButtons: Bool { dynamicTypeSize.isAccessibilitySize }
 
+    /// Next to the buttons it is always in sight; at the largest text sizes it would push the
+    /// request off the screen, so there it ends the page.
+    private var scrollsAdvice: Bool { dynamicTypeSize.isAccessibilitySize }
+
+    private var advice: some View {
+        Text(isCritical ? "If you didn't ask for exactly this, reject it."
+            : "Approve only if you started this on your computer.")
+            .font(.footnote)
+            .foregroundStyle(.secondary)
+            .multilineTextAlignment(.center)
+            .fixedSize(horizontal: false, vertical: true)
+            .frame(maxWidth: .infinity)
+    }
+
     private var buttons: some View {
         // No spacing of its own: the countdown is empty until the last minute.
         VStack(spacing: 0) {
             if let deadline = model.pendingDeadline {
                 ClosingCountdown(deadline: deadline)
             }
-            let layout = stacksButtons ? AnyLayout(VStackLayout(spacing: 12)) : AnyLayout(HStackLayout(spacing: 12))
-            layout {
-                if !stacksButtons {
-                    rejectButton
+            if !scrollsAdvice {
+                advice
+                    .padding(.bottom, 12)
+            }
+            if isCritical {
+                // Not where Approve usually is, so a habit can't find it.
+                VStack(spacing: 12) {
+                    ProminentRejectButton { model.resolve(request.id, approved: false) }
+                        .controlSize(.large)
+                        .font(.headline)
+                    HoldToApproveButton(question: request.display.criticalRisks.map { $0.headline + "." }.joined(separator: " "),
+                                        isEnabled: armed) {
+                        model.resolve(request.id, approved: true)
+                    }
                 }
-                approveButton
-                if stacksButtons {
-                    rejectButton
+            } else {
+                let layout = stacksButtons ? AnyLayout(VStackLayout(spacing: 12)) : AnyLayout(HStackLayout(spacing: 12))
+                layout {
+                    if !stacksButtons {
+                        rejectButton
+                    }
+                    approveButton
+                    if stacksButtons {
+                        rejectButton
+                    }
                 }
             }
         }
@@ -197,22 +237,14 @@ struct ApprovalView: View {
                 .allowsHitTesting(false)
         }
         .clipShape(Capsule())
-        .sensoryFeedback(.impact(weight: .light), trigger: armed) { _, now in now }
     }
 
     private var approveTitle: String { request.kind == .publicKey ? "Share" : "Approve" }
 
-    /// "Signing with", plus the wallet when there are several.
-    private var accountCaption: String {
-        let action = request.kind == .publicKey ? "Account" : "Signing with"
-        guard model.wallets.wallets.count > 1, let wallet = target.wallet else { return action }
-        return "\(action) · \(wallet.name)"
-    }
-
     private var navigationTitle: String {
         switch request.kind {
         case .transaction: return "Review transaction"
-        // The relay badge under the title says who sends it.
+        // The relay badge under the sentence says who sends it.
         case .delegateAction: return "Review transaction"
         case .message: return "Review message"
         case .publicKey: return "Account request"
@@ -230,7 +262,7 @@ private struct ClosingCountdown: View {
             if remaining > 0, remaining < 60 {
                 Text("Closes in 0:\(remaining < 10 ? "0" : "")\(remaining)")
                     .font(.footnote.weight(.semibold).monospacedDigit())
-                    .foregroundStyle(remaining <= 30 ? Color.orange : Color.secondary)
+                    .foregroundStyle(remaining <= 30 ? Palette.cautionText : Color.secondary)
                     .padding(.bottom, 10)
             }
         }

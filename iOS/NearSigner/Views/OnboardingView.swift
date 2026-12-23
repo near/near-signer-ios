@@ -33,32 +33,27 @@ struct OnboardingView: View {
     var body: some View {
         NavigationStack {
             ScrollView {
-                VStack(spacing: 32) {
-                    VStack(spacing: 14) {
-                        AppMark(size: 88)
-                            .padding(.top, 32)
-                        Text("NEAR Signer")
-                            .font(.largeTitle.bold())
-                        Text("Use this iPhone as a hardware wallet for NEAR.")
-                            .font(.title3)
-                            .foregroundStyle(.secondary)
-                            .multilineTextAlignment(.center)
-                    }
+                VStack(alignment: .leading, spacing: 28) {
+                    WelcomePanel()
+                        .padding(.horizontal, -8)
+                    Text("Approve on this phone. Your keys never leave it.")
+                        .font(.largeTitle.bold())
+                        .fixedSize(horizontal: false, vertical: true)
+                        .accessibilityAddTraits(.isHeader)
 
-                    VStack(alignment: .leading, spacing: 22) {
-                        FeatureRow(symbol: "lock.fill", title: "Your keys stay on this phone",
-                                   text: "Sealed by the Secure Enclave and unlocked only with Face ID or your passcode.")
+                    VStack(alignment: .leading, spacing: 20) {
+                        FeatureRow(symbol: "lock.fill", title: "A hardware wallet for NEAR",
+                                   text: "Keys are sealed by the Secure Enclave. Only \(SecureKeyVault.hasBiometrics ? "\(SecureKeyVault.biometryName) or your passcode" : "your passcode") unlocks them.")
                         FeatureRow(symbol: "eye.fill", title: "See what you sign",
                                    text: "Every request is shown in plain words before you approve it.")
                         FeatureRow(symbol: "qrcode.viewfinder", title: "Connects with QR codes",
-                                   text: "Scan the code on your computer, then show it the answer, with no radio at all. Apps that only offer a Ledger can use Bluetooth.")
+                                   text: "No radio at all. Apps that only offer a Ledger can use Bluetooth.")
                     }
 
                     if !SecureKeyVault.usesSecureEnclave {
                         Text("Running without a Secure Enclave (iOS Simulator). Use test keys only.")
                             .font(.footnote)
                             .foregroundStyle(.secondary)
-                            .multilineTextAlignment(.center)
                     }
 
                     if actionsScroll {
@@ -66,8 +61,9 @@ struct OnboardingView: View {
                     }
                 }
                 .padding(.horizontal, 24)
-                .padding(.bottom, 24)
+                .padding(.vertical, 24)
             }
+            .background(Color(uiColor: .systemGroupedBackground))
             .bottomActionBar {
                 if !actionsScroll {
                     actions
@@ -92,7 +88,7 @@ struct OnboardingView: View {
                 Label("Set a passcode for this iPhone first, in the Settings app. NEAR Signer keeps keys only on passcode-protected devices.",
                       systemImage: "exclamationmark.triangle.fill")
                     .font(.footnote)
-                    .foregroundStyle(Color.orange)
+                    .foregroundStyle(Palette.cautionText)
                     .card(padding: 12)
             }
 
@@ -129,31 +125,49 @@ struct OnboardingView: View {
     }
 }
 
-/// The one message about a recovery phrase that must not be missed.
+/// The app's mark in its own viewfinder, on the panel the home screen scans from.
+private struct WelcomePanel: View {
+    var body: some View {
+        HStack(spacing: 20) {
+            AppMark(size: 60)
+                .padding(18)
+                .background {
+                    ScanReticle.Corners(arm: 20, radius: 10)
+                        .stroke(Palette.onScanPanel, style: StrokeStyle(lineWidth: 4, lineCap: .round, lineJoin: .round))
+                }
+            Text("NEAR Signer")
+                .font(.title2.bold())
+                .foregroundStyle(.white)
+        }
+        .padding(.vertical, 20)
+        .frame(maxWidth: .infinity)
+        .background(Palette.scanPanel, in: RoundedRectangle(cornerRadius: 32, style: .continuous))
+        .accessibilityElement(children: .combine)
+    }
+}
+
+/// The one message about a recovery phrase that must not be missed: the same red card as a request
+/// that could cost the account.
 struct NoRecoveryWarning: View {
-    var subject = "these words"
+    let subject: String
 
     var body: some View {
         HStack(alignment: .top, spacing: 14) {
             Image(systemName: "exclamationmark.octagon.fill")
                 .font(.title2)
-                .foregroundStyle(Color.red)
                 .accessibilityHidden(true)
-            VStack(alignment: .leading, spacing: 4) {
+            VStack(alignment: .leading, spacing: 6) {
                 Text("Lose the words, lose the wallet")
-                    .font(.headline)
+                    .font(.title3.bold())
                 Text("If you lose \(subject), the wallet and all its funds are gone forever. Nobody can recover them: not NEAR Signer, not NEAR, not Apple. There is no reset, no support that can help, and no copy in iCloud.")
                     .font(.subheadline)
                     .fixedSize(horizontal: false, vertical: true)
             }
         }
-        .padding(16)
+        .foregroundStyle(.white)
+        .padding(20)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .background(Color.red.opacity(0.12), in: RoundedRectangle(cornerRadius: 14, style: .continuous))
-        .overlay {
-            RoundedRectangle(cornerRadius: 14, style: .continuous)
-                .strokeBorder(Color.red.opacity(0.5))
-        }
+        .background(Palette.critical, in: RoundedRectangle(cornerRadius: 24, style: .continuous))
         .accessibilityElement(children: .combine)
     }
 }
@@ -166,9 +180,10 @@ private struct FeatureRow: View {
     var body: some View {
         HStack(alignment: .top, spacing: 16) {
             Image(systemName: symbol)
-                .font(.title2)
-                .foregroundStyle(.tint)
-                .frame(width: 36)
+                .font(.body.weight(.semibold))
+                .foregroundStyle(.primary)
+                .frame(width: 40, height: 40)
+                .background(Color(uiColor: .tertiarySystemFill), in: RoundedRectangle(cornerRadius: 11, style: .continuous))
                 .accessibilityHidden(true)
             VStack(alignment: .leading, spacing: 3) {
                 Text(title)
@@ -302,16 +317,10 @@ struct CreateWalletView: View {
     private var intro: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 24) {
-                Image(systemName: "list.number")
-                    .font(.system(size: 48))
-                    .foregroundStyle(.tint)
-                    .frame(maxWidth: .infinity)
-                    .padding(.top, 24)
-                    .accessibilityHidden(true)
                 Text("Write down your recovery phrase")
-                    .font(.title.bold())
-                    .frame(maxWidth: .infinity)
-                    .multilineTextAlignment(.center)
+                    .font(.largeTitle.bold())
+                    .fixedSize(horizontal: false, vertical: true)
+                    .accessibilityAddTraits(.isHeader)
                 NoRecoveryWarning(subject: "the 24 words")
                 VStack(alignment: .leading, spacing: 18) {
                     FeatureRow(symbol: "pencil", title: "Use paper",
@@ -326,6 +335,7 @@ struct CreateWalletView: View {
             }
             .padding(24)
         }
+        .background(Color(uiColor: .systemGroupedBackground))
         .bottomActionBar {
             bottomButton("Show my recovery phrase", enabled: !words.isEmpty) { go(to: .reveal) }
         }
@@ -335,15 +345,18 @@ struct CreateWalletView: View {
     private var reveal: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 20) {
-                Text("Write these 24 words on paper, in order.")
-                    .font(.headline)
-                NoRecoveryWarning()
+                // The words come right away: the step before gave the warning in full, and the box
+                // under them has to be ticked for it.
+                Text("Write these 24 words on paper, in order")
+                    .font(.title2.bold())
+                    .fixedSize(horizontal: false, vertical: true)
+                    .accessibilityAddTraits(.isHeader)
                 if capture.isCaptured {
                     Label("Screen recording or mirroring is on. Stop it to see the words.", systemImage: "eye.slash")
-                        .foregroundStyle(Color.red)
+                        .foregroundStyle(Palette.criticalText)
                         .card()
                 } else {
-                    LazyVGrid(columns: wordColumns, spacing: 10) {
+                    LazyVGrid(columns: wordColumns, spacing: 6) {
                         ForEach(Array(words.enumerated()), id: \.offset) { index, word in
                             HStack(spacing: 8) {
                                 Text("\(index + 1)")
@@ -389,13 +402,14 @@ struct CreateWalletView: View {
         ScrollView {
             if capture.isCaptured {
                 Label("Screen recording or mirroring is on. Stop it to continue.", systemImage: "eye.slash")
-                    .foregroundStyle(Color.red)
+                    .foregroundStyle(Palette.criticalText)
                     .card()
                     .padding(24)
             } else {
                 verifyContent
             }
         }
+        .background(Color(uiColor: .systemGroupedBackground))
         .bottomActionBar {
             bottomButton("Create wallet", enabled: quizPassed && !capture.isCaptured,
                          hint: capture.isCaptured ? nil : "Pick the right word for each number to continue.") {
@@ -426,14 +440,14 @@ struct CreateWalletView: View {
                     // Says which word is off once all are answered; the right one stays unsaid.
                     if allAnswered, answers[question.position] != words[question.position] {
                         Label("Word #\(question.position + 1) doesn't match your paper.", systemImage: "xmark.circle.fill")
-                            .foregroundStyle(Color.red)
+                            .foregroundStyle(Palette.criticalText)
                             .font(.subheadline)
                     }
                 }
             }
             if allAnswered && !quizPassed {
                 Label("Some words don't match. Check your paper and try again.", systemImage: "xmark.circle.fill")
-                    .foregroundStyle(Color.red)
+                    .foregroundStyle(Palette.criticalText)
                     .font(.subheadline)
             }
             Button("Show the words again") { go(to: .reveal) }
@@ -531,7 +545,7 @@ private struct WordChoice: View {
                 .minimumScaleFactor(0.7)
                 .frame(maxWidth: .infinity)
                 .padding(.vertical, 12)
-                .foregroundStyle(selected ? Color.white : Color.primary)
+                .foregroundStyle(selected ? Palette.onAccent : Color.primary)
                 .background(selected ? Color.accentColor : Color(uiColor: .tertiarySystemFill),
                             in: RoundedRectangle(cornerRadius: 12, style: .continuous))
         }
@@ -601,7 +615,7 @@ struct RestoreWalletView: View {
             Section {
                 if capture.isCaptured {
                     Label("Screen recording or mirroring is on. Stop it to enter your recovery phrase.", systemImage: "eye.slash")
-                        .foregroundStyle(Color.red)
+                        .foregroundStyle(Palette.criticalText)
                 } else {
                     TextEditor(text: $phrase)
                         .frame(minHeight: 150)
@@ -616,19 +630,10 @@ struct RestoreWalletView: View {
                 Text("Recovery Phrase")
             } footer: {
                 Label(status.text, systemImage: status.ok ? "checkmark.circle.fill" : "info.circle")
-                    .foregroundStyle(status.ok ? Color.green : Color.secondary)
+                    .foregroundStyle(status.ok ? Color.accentColor : Color.secondary)
             }
 
-            Section {
-                Button {
-                    restore()
-                } label: {
-                    Text("Restore wallet")
-                        .font(.headline)
-                        .frame(maxWidth: .infinity)
-                }
-                .disabled(!status.ok)
-            } footer: {
+            Section {} footer: {
                 Text("Use the phrase from your Ledger or another NEAR wallet. It never leaves this phone. Keep your paper copy: erasing the iPhone or turning off its passcode destroys the key here, and without the phrase the funds are lost forever. Nobody can recover them.")
             }
 
@@ -639,6 +644,19 @@ struct RestoreWalletView: View {
                         .foregroundStyle(.secondary)
                 }
             }
+        }
+        .bottomActionBar {
+            Button {
+                restore()
+            } label: {
+                Text("Restore wallet")
+                    .font(.headline)
+                    .frame(maxWidth: .infinity)
+            }
+            .mainActionButton()
+            .disabled(!status.ok)
+            .padding(.horizontal, 24)
+            .padding(.vertical, 12)
         }
         .navigationTitle("Restore wallet")
         .onDisappear { pasted.clear() }
@@ -680,7 +698,7 @@ struct ImportKeyView: View {
             Section {
                 if capture.isCaptured {
                     Label("Screen recording or mirroring is on. Stop it to enter the key.", systemImage: "eye.slash")
-                        .foregroundStyle(Color.red)
+                        .foregroundStyle(Palette.criticalText)
                 } else {
                     SecureField(SecureKeyVault.supportsQuantumSafeKeys ? "ed25519:… or ml-dsa-65:…" : "ed25519:…", text: $secret)
                         .font(.body.monospaced())
@@ -695,16 +713,7 @@ struct ImportKeyView: View {
                     ? "For advanced users. A key from ~/.near-credentials or near-cli-rs export (ed25519:…), or the 32-byte seed of a quantum-safe key (ml-dsa-65:…), which then signs in software, not in the Secure Enclave. An imported key is a wallet with a single account. Keep a copy: erasing the iPhone or turning off its passcode destroys it here, and without a copy the funds are lost forever. Nobody can recover them."
                     : "For advanced users. A key from ~/.near-credentials or near-cli-rs export. An imported key is a wallet with a single account. Keep a copy: erasing the iPhone or turning off its passcode destroys it here, and without a copy the funds are lost forever. Nobody can recover them.")
             }
-            Section {
-                Button {
-                    importKey()
-                } label: {
-                    Text("Import key")
-                        .font(.headline)
-                        .frame(maxWidth: .infinity)
-                }
-                .disabled(!hasKeyPrefix)
-            } footer: {
+            Section {} footer: {
                 if !secret.isEmpty, !hasKeyPrefix {
                     Label(SecureKeyVault.supportsQuantumSafeKeys
                         ? "A private key starts with ed25519: or ml-dsa-65:. Copy the whole key."
@@ -712,6 +721,19 @@ struct ImportKeyView: View {
                         systemImage: "info.circle")
                 }
             }
+        }
+        .bottomActionBar {
+            Button {
+                importKey()
+            } label: {
+                Text("Import key")
+                    .font(.headline)
+                    .frame(maxWidth: .infinity)
+            }
+            .mainActionButton()
+            .disabled(!hasKeyPrefix)
+            .padding(.horizontal, 24)
+            .padding(.vertical, 12)
         }
         .navigationTitle("Import private key")
         .onDisappear { pasted.clear() }
