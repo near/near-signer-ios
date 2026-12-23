@@ -1,6 +1,6 @@
 import Foundation
-@testable import NearSignerCore
 import XCTest
+@testable import NearSignerCore
 
 final class CriticalRiskTests: XCTestCase {
     private let key = PublicKey.ed25519(Data(repeating: 3, count: 32))

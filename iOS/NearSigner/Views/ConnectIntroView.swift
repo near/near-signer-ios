@@ -77,7 +77,7 @@ struct ConnectIntroView: View {
 
             // The system's own dots mark the current page in white, which is lost on this background.
             HStack(spacing: 6) {
-                ForEach(0 ..< ConnectIntroView.pageCount, id: \.self) { index in
+                ForEach(0..<ConnectIntroView.pageCount, id: \.self) { index in
                     Capsule()
                         .fill(index == page ? Color.accentColor : Color.secondary.opacity(0.35))
                         .frame(width: index == page ? 18 : 6, height: 6)
