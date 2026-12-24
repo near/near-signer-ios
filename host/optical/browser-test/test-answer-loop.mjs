@@ -134,6 +134,17 @@ await frame.focus("#type-ml-dsa-65");
 await page.keyboard.press("ArrowDown");
 check(await frame.isChecked("#type-ed25519"), "the arrow key did not move the choice to Classic");
 check((await frame.inputValue("#path")) === "44'/397'/0'/0'/1'", "the account type changed the path");
+// The account number writes the path, and the path writes the number back.
+check((await frame.inputValue("#number")) === "1", "a new connection does not start on account 1");
+await frame.click("#number-up");
+await frame.click("#number-up");
+check((await frame.inputValue("#path")) === "44'/397'/0'/0'/3'", "account 3 is not at its path");
+await frame.fill("#number", "0");
+await frame.click("#next");
+check((await frame.textContent("#error")).includes("account's number"), "account 0 was accepted");
+await frame.fill("#number", "2");
+await frame.click("#number-down");
+check((await frame.inputValue("#path")) === "44'/397'/0'/0'/1'", "the number did not go back to account 1");
 await page.keyboard.press("ArrowUp");
 check(await frame.isChecked("#type-ml-dsa-65"), "the arrow key did not move the choice back to Quantum-safe");
 const cards = await frame.$$eval(".choice", (labels) =>

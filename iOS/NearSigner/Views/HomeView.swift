@@ -190,7 +190,7 @@ struct HomeView: View {
                 case .guide:
                     ConnectGuideView(ledgerMode: ledgerModeBinding)
                 case .intro:
-                    ConnectIntroView()
+                    ConnectGuideView(ledgerMode: ledgerModeBinding, isFirstRun: true)
                 }
             }
         }

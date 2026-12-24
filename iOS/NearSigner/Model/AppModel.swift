@@ -32,7 +32,13 @@ final class ApprovalCoordinator: ApprovalPresenter, @unchecked Sendable {
 @Observable
 final class AppModel {
     // Wallets and accounts (mirror of the registry)
-    private(set) var wallets = WalletList()
+    private(set) var wallets = WalletList() {
+        didSet { accountLabels = AppModel.accountLabels(in: wallets) }
+    }
+
+    /// `accountLabel(for:)` by public key. Worked out once per change: writing a quantum-safe key
+    /// as text for every row, on every redraw, made the history stutter.
+    private var accountLabels: [String: String] = [:]
 
     // Approval
     var pendingRequest: ApprovalRequest?
@@ -604,8 +610,20 @@ final class AppModel {
 
     /// "Account 2" or, with several wallets, "Account 2 · Savings", for a history record.
     func accountLabel(for record: HistoryRecord) -> String? {
-        guard let publicKey = record.publicKey, let owner = wallets.owner(ofPublicKey: publicKey) else { return nil }
-        return wallets.wallets.count > 1 ? "\(owner.account.name) · \(owner.wallet.name)" : owner.account.name
+        record.publicKey.flatMap { accountLabels[$0] }
+    }
+
+    private static func accountLabels(in list: WalletList) -> [String: String] {
+        var labels: [String: String] = [:]
+        for wallet in list.wallets {
+            for account in wallet.accounts {
+                let label = list.wallets.count > 1 ? "\(account.name) · \(wallet.name)" : account.name
+                // The first wallet with the key names it, as in `WalletList.owner(ofPublicKey:)`.
+                let key = account.publicKeyString
+                if labels[key] == nil { labels[key] = label }
+            }
+        }
+        return labels
     }
 
     /// Derives the key for `path` in the active wallet (Face ID) and adds the account.

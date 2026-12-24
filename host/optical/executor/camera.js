@@ -114,10 +114,7 @@ async function startCamera(index = -1) {
     outline(null);
     say("Starting the camera…");
     try {
-        stream =
-            index >= 0 && cameras[index]
-                ? await navigator.mediaDevices.getUserMedia({ video: { deviceId: { exact: cameras[index].deviceId } } })
-                : await openCamera();
+        stream = await openCamera(cameras[index]?.deviceId);
     } catch (error) {
         say(error.message, "bad");
         $("retry").hidden = false;
@@ -150,45 +147,41 @@ async function startCamera(index = -1) {
     const sent = new Set();
     let lastStranger = null;
     let lastProgress = "";
-    stopScan = scanVideo(
-        video,
-        (texts, codes) => {
-            if (finished) return;
-            let hit = null;
-            let outcome = null;
-            for (const code of codes) {
-                const result = reader.receive(code.text);
-                if (result.kind === "ignored") continue;
-                hit = code;
-                outcome = result;
-                if (result.kind === "complete") break;
-            }
-            if (!hit) {
-                outline(codes[0]?.corners, "#ff6b6b");
-                if (codes[0]?.text !== lastStranger) turnDown("That QR code isn't a NEAR Signer answer.");
-                lastStranger = codes[0]?.text ?? null;
-                return;
-            }
-            lastStranger = null;
-            if (outcome.kind === "invalid") {
-                outline(hit.corners, "#ff6b6b");
-                turnDown("The answer didn't read correctly. Keep the phone up; it starts over.");
-                return;
-            }
-            outline(hit.corners, "#34c796");
-            if (outcome.kind === "progress") {
-                const progress = `Reading the answer: ${outcome.known} of ${outcome.total}`;
-                if (progress !== lastProgress) say(progress);
-                lastProgress = progress;
-                return;
-            }
-            if (sent.has(outcome.text)) return;
-            sent.add(outcome.text);
-            say("Checking…");
-            window.opener.postMessage({ method: "near-signer-qr:code", text: outcome.text }, "*");
-        },
-        120,
-    );
+    stopScan = scanVideo(video, (texts, codes) => {
+        if (finished) return;
+        let hit = null;
+        let outcome = null;
+        for (const code of codes) {
+            const result = reader.receive(code.text);
+            if (result.kind === "ignored") continue;
+            hit = code;
+            outcome = result;
+            if (result.kind === "complete") break;
+        }
+        if (!hit) {
+            outline(codes[0]?.corners, "#ff6b6b");
+            if (codes[0]?.text !== lastStranger) turnDown("That QR code isn't a NEAR Signer answer.");
+            lastStranger = codes[0]?.text ?? null;
+            return;
+        }
+        lastStranger = null;
+        if (outcome.kind === "invalid") {
+            outline(hit.corners, "#ff6b6b");
+            turnDown("The answer didn't read correctly. Keep the phone up; it starts over.");
+            return;
+        }
+        outline(hit.corners, "#34c796");
+        if (outcome.kind === "progress") {
+            const progress = `Reading the answer: ${outcome.known} of ${outcome.total}`;
+            if (progress !== lastProgress) say(progress);
+            lastProgress = progress;
+            return;
+        }
+        if (sent.has(outcome.text)) return;
+        sent.add(outcome.text);
+        say("Checking…");
+        window.opener.postMessage({ method: "near-signer-qr:code", text: outcome.text }, "*");
+    });
 }
 
 function main() {

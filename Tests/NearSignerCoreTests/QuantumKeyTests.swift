@@ -298,7 +298,7 @@ final class QuantumKeyTests: XCTestCase {
         let sender = try answer.frames()
         XCTAssertEqual(sender.prefix, OpticalFrame.answerPrefix)
         XCTAssertEqual(sender.sessionId, 0xA5A5_0001)
-        XCTAssertEqual(sender.fragmentCount, 6)
+        XCTAssertEqual(sender.fragmentCount, 17)
         let frame = sender.frame(0)
         XCTAssertTrue(frame.text.hasPrefix("NSR1:"))
         XCTAssertEqual(OpticalFrame(text: frame.text), frame)

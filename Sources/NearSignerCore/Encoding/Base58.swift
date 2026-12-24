@@ -11,28 +11,44 @@ public enum Base58 {
         return table
     }()
 
+    /// Works on four bytes and five digits at a time: a quantum-safe key or signature is thousands
+    /// of bytes, and the time grows with the square of the length.
     public static func encode(_ data: Data) -> String {
         let bytes = [UInt8](data)
         let zeros = bytes.prefix(while: { $0 == 0 }).count
-        // log(256) / log(58) ≈ 1.37
-        var digits = [UInt8](repeating: 0, count: bytes.count * 138 / 100 + 1)
-        var length = 0
-        for byte in bytes[zeros...] {
-            var carry = Int(byte)
-            var index = 0
-            var position = digits.count - 1
-            while carry != 0 || index < length {
-                carry += 256 * Int(digits[position])
-                digits[position] = UInt8(carry % 58)
-                carry /= 58
-                index += 1
-                position -= 1
+        let limbBase: UInt64 = 656_356_768 // 58^5
+        /// Base 58^5, the least significant first.
+        var limbs: [UInt32] = []
+        limbs.reserveCapacity((bytes.count - zeros) * 138 / 500 + 2)
+        var index = zeros
+        while index < bytes.count {
+            // The first group takes the odd bytes, so every later one is whole.
+            let size = (bytes.count - index) % 4 == 0 ? 4 : (bytes.count - index) % 4
+            var carry: UInt64 = 0
+            for byte in bytes[index..<(index + size)] { carry = carry << 8 | UInt64(byte) }
+            for position in limbs.indices {
+                carry += UInt64(limbs[position]) << UInt64(8 * size)
+                limbs[position] = UInt32(carry % limbBase)
+                carry /= limbBase
             }
-            length = index
+            while carry > 0 {
+                limbs.append(UInt32(carry % limbBase))
+                carry /= limbBase
+            }
+            index += size
         }
-        let significant = digits.suffix(length)
-        return String(repeating: "1", count: zeros)
-            + String(decoding: significant.map { alphabet[Int($0)] }, as: UTF8.self)
+        var digits: [UInt8] = []
+        digits.reserveCapacity(limbs.count * 5)
+        for limb in limbs {
+            var rest = limb
+            for _ in 0..<5 {
+                digits.append(alphabet[Int(rest % 58)])
+                rest /= 58
+            }
+        }
+        // The most significant limb may not need all of its five digits.
+        while digits.last == alphabet[0] { digits.removeLast() }
+        return String(repeating: "1", count: zeros) + String(decoding: digits.reversed(), as: UTF8.self)
     }
 
     /// Longest accepted input: decoding is quadratic, and the largest value this signer reads (an

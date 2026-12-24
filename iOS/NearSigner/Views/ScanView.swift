@@ -263,9 +263,9 @@ private struct ProcessingView: View {
 }
 
 /// The answer: one QR code, and the same text in groups of five for typing. The last stage of
-/// the phone's part. A signature is said first, with a check that lands together with its tap of
-/// the hand and then makes room for the code; a request the person declined gets a calm word
-/// first, and its code lets the computer close its window. An answer's code can be pinched larger.
+/// the phone's part. A signature has a check over its code, which lands together with its tap of
+/// the hand; a request the person declined gets a calm word first, and its code lets the computer
+/// close its window. An answer's code can be pinched larger.
 private struct ResponseView: View {
     let response: OpticalResponse
     /// Off when the code is shown again from the history, outside a transfer.
@@ -274,21 +274,11 @@ private struct ResponseView: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.scenePhase) private var scenePhase
 
-    /// The way in. It waits for the app to be active: until Face ID's own window is gone, the
-    /// privacy shield covers this screen.
-    private enum Entrance {
-        case waiting
-        /// "Signed", alone on the page.
-        case signed
-        case done
-    }
-
-    @State private var entrance = Entrance.waiting
+    /// The way in waits for the app to be active: until Face ID's own window is gone, the privacy
+    /// shield covers this screen. The code comes at once, since the computer is waiting for it.
+    @State private var shown = false
     /// Flips on the frame the answer lands, for its tap of the hand.
     @State private var landed = false
-    /// The middles of the page and of the check in its row, on the screen.
-    @State private var pageCenter = CGPoint.zero
-    @State private var checkCenter = CGPoint.zero
 
     /// How much larger than it opens the code is, 1 or `largest`; and the pinch on top of it.
     @State private var zoom: CGFloat = 1
@@ -296,12 +286,8 @@ private struct ResponseView: View {
     @State private var side: CGFloat = 0
     @State private var page = CGSize.zero
 
-    /// How long "Signed" stands alone.
-    private static let pause: Duration = .milliseconds(550)
     /// A little bounce: it follows a pinch let go.
     private static let settle = Animation.spring(response: 0.36, dampingFraction: 0.84)
-
-    private var shown: Bool { entrance == .done }
 
     private var declined: Bool { response.status == .userRejected }
 
@@ -339,7 +325,7 @@ private struct ResponseView: View {
     }
 
     /// Large when it carries an answer; when it only says "no", the words matter more.
-    private var codeSide: CGFloat { response.status == .ok ? 370 : 200 }
+    private var codeSide: CGFloat { response.status == .ok ? 430 : 200 }
 
     /// Said only when something was signed (sharing a public key signs nothing), and not again
     /// under the check that says it.
@@ -382,41 +368,24 @@ private struct ResponseView: View {
             }
     }
 
-    private func enter() async {
-        guard scenePhase == .active, entrance != .done else { return }
-        guard showsStep else {
-            withSignerAnimation(reduceMotion) { entrance = .done }
-            return
+    private func enter() {
+        guard scenePhase == .active, !shown else { return }
+        if showsStep, response.status == .ok {
+            landed.toggle()
+            if isFreshSignature { AccessibilityNotification.Announcement("Signed").post() }
         }
-        if entrance == .waiting, response.status == .ok { landed.toggle() }
-        if isFreshSignature, !reduceMotion, entrance == .waiting {
-            AccessibilityNotification.Announcement("Signed").post()
-            withAnimation(.spring(response: 0.3, dampingFraction: 0.8)) { entrance = .signed }
-            // Leaving the app ends the wait, and the code is there on the way back.
-            try? await Task.sleep(for: ResponseView.pause)
-        }
-        withSignerAnimation(reduceMotion) { entrance = .done }
+        withSignerAnimation(reduceMotion) { shown = true }
     }
 
-    /// The check and the word over the code. While it stands alone the check is large, in the
-    /// middle of the page, with the word under it.
+    /// The check, which draws itself as the code appears, and the word over the code.
     private var signedMark: some View {
-        let alone = entrance != .done
-        return HStack(spacing: 8) {
-            SignedCheck(isDrawn: entrance != .waiting || reduceMotion)
-                // Drawn large and shrunk, so it is sharp at both sizes.
-                .scaleEffect(alone && !reduceMotion ? 1 : 28 / SignedCheck.size)
+        HStack(spacing: 8) {
+            SignedCheck(isDrawn: shown || reduceMotion)
+                // Drawn large and shrunk, so its line keeps its weight.
+                .scaleEffect(28 / SignedCheck.size)
                 .frame(width: 28, height: 28)
-                .offset(x: alone && !reduceMotion ? pageCenter.x - checkCenter.x : 0,
-                        y: alone && !reduceMotion ? pageCenter.y - checkCenter.y - 40 : 0)
-                // Outside the offset: its place in the row, not where it is drawn.
-                .onGeometryChange(for: CGPoint.self) { proxy in
-                    let frame = proxy.frame(in: .global)
-                    return CGPoint(x: frame.midX, y: frame.midY)
-                } action: { checkCenter = $0 }
             Text("Signed")
                 .font(.title3.bold())
-                .opacity(alone ? 0 : 1)
         }
         .accessibilityElement(children: .ignore)
         .accessibilityLabel("Signed")
@@ -427,7 +396,6 @@ private struct ResponseView: View {
             VStack(spacing: 16) {
                 if isFreshSignature {
                     signedMark
-                        .zIndex(1)
                 } else if showsStep {
                     StepLabel(step: 3)
                 }
@@ -442,7 +410,7 @@ private struct ResponseView: View {
                 }
                 // The code comes first, so it is whole on screen even on the smallest iPhone: the
                 // person turns the phone around and won't scroll.
-                // On a white page the margin a reader needs around the code never ends.
+                // Its white tile has the margin a reader needs, so the page can be dark.
                 Group {
                     if response.fitsOneCode {
                         QRCodeView(value: response.text)
@@ -457,6 +425,8 @@ private struct ResponseView: View {
                     min(height * 0.62, codeSide)
                 }
                 .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { side = $0 }
+                // Nearly to the screen's edges: every bit of size helps the computer's camera.
+                .padding(.horizontal, response.status == .ok ? -10 : 0)
                 .scaleEffect((shown || reduceMotion ? 1 : 0.85) * scale)
                 // Makes room, so the words move down instead of ending up under the code.
                 .frame(height: side > 0 ? side * scale : nil)
@@ -544,21 +514,9 @@ private struct ResponseView: View {
         }
         .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { frame in
             page = frame.size
-            pageCenter = CGPoint(x: frame.midX, y: frame.midY)
         }
-        // The word under the check while it stands alone.
-        .overlay {
-            Text("Signed")
-                .font(.title.bold())
-                .offset(y: 46)
-                .opacity(entrance == .signed && !reduceMotion ? 1 : 0)
-                // Out of the way before the code is there to be read.
-                .animation(.easeOut(duration: 0.12), value: entrance)
-                .allowsHitTesting(false)
-                .accessibilityHidden(true)
-        }
-        .background(Color.white)
-        .task(id: scenePhase) { await enter() }
+        .background(Color(uiColor: .systemBackground))
+        .onChange(of: scenePhase, initial: true) { enter() }
         .sensoryFeedback(.success, trigger: landed)
         // Only for an answer: a code that just says "no" isn't worth lighting up the room.
         .fullBrightness(response.status == .ok)
@@ -569,10 +527,6 @@ private struct ResponseView: View {
             .mainActionButton()
             .padding()
         }
-        // White in dark mode too: the whole screen lights the code for the computer's camera.
-        .toolbarColorScheme(.light, for: .navigationBar)
-        .toolbarBackground(Color.white, for: .navigationBar)
-        .environment(\.colorScheme, .light)
     }
 }
 

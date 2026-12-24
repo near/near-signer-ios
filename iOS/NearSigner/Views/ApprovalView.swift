@@ -138,12 +138,27 @@ struct ApprovalView: View {
 
     private var publicKeyExplanation: some View {
         VStack(alignment: .leading, spacing: 14) {
-            Label("Your computer gets this account's address and public key.", systemImage: "eye")
-            Label("That doesn't let it move funds. Every transaction still needs your approval here.",
-                  systemImage: "hand.raised")
+            explanationRow("Your computer gets this account's address and public key.", symbol: "eye")
+            explanationRow("That doesn't let it move funds. Every transaction still needs your approval here.",
+                           symbol: "hand.raised")
+            // The computer names the account, so another one is chosen there.
+            if target.wallet?.kind == .recoveryPhrase {
+                explanationRow("Want a different account? Reject this, then change the account number on the website.",
+                               symbol: "arrow.left.arrow.right")
+            }
         }
         .font(.subheadline)
         .card()
+    }
+
+    /// The symbols share a column, so the texts start at one line.
+    private func explanationRow(_ text: String, symbol: String) -> some View {
+        HStack(alignment: .firstTextBaseline, spacing: 8) {
+            Image(systemName: symbol)
+                .frame(minWidth: 24)
+                .accessibilityHidden(true)
+            Text(text)
+        }
     }
 
     /// At the largest text sizes the buttons stack, Approve on top, so their labels fit.
@@ -154,7 +169,7 @@ struct ApprovalView: View {
     private var scrollsAdvice: Bool { dynamicTypeSize.isAccessibilitySize }
 
     private var advice: some View {
-        Text(isCritical ? "If you didn't ask for exactly this, reject it."
+        Text(isCritical ? "This could cost you the account, so approving takes a two-second hold. If you didn't ask for exactly this, reject it."
             : "Approve only if you started this on your computer.")
             .font(.footnote)
             .foregroundStyle(.secondary)
@@ -180,7 +195,8 @@ struct ApprovalView: View {
                         .controlSize(.large)
                         .font(.headline)
                     HoldToApproveButton(question: request.display.criticalRisks.map { $0.headline + "." }.joined(separator: " "),
-                                        isEnabled: armed) {
+                                        isEnabled: armed,
+                                        symbol: request.needsUnlock ? SecureKeyVault.biometrySymbol : nil) {
                         model.resolve(request.id, approved: true)
                     }
                 }

@@ -138,6 +138,17 @@ final class CryptoTests: XCTestCase {
         XCTAssertNil(BIP32Path("m/2147483648"))
     }
 
+    /// Every length up to 70 bytes, which covers each size of the first group, and the lengths of a
+    /// quantum-safe key and signature; with leading zeros, all zeros and the largest digits.
+    func testBase58RoundTripsAtEveryLength() {
+        for length in Array(0...70) + [1952, 3309] {
+            let mixed = Data((0..<length).map { UInt8(truncatingIfNeeded: $0 &* 73 &+ length) })
+            for data in [mixed, Data([0, 0]) + mixed, Data(repeating: 0, count: length), Data(repeating: 0xFF, count: length)] {
+                XCTAssertEqual(Base58.decode(Base58.encode(data)), data, "\(length) bytes")
+            }
+        }
+    }
+
     func testBase58() {
         XCTAssertEqual(Base58.encode(Data()), "")
         XCTAssertEqual(Base58.encode(Data([0, 0, 1])), "112")

@@ -21,7 +21,7 @@ pub const FRAME_PREFIX: &str = "NS1:";
 /// Every code of a multi-code answer starts with it; the frames are otherwise the request's.
 pub const RESPONSE_FRAME_PREFIX: &str = "NSR1:";
 /// The fragment size the phone uses for a multi-code answer.
-pub const RESPONSE_FRAGMENT_SIZE: usize = 600;
+pub const RESPONSE_FRAGMENT_SIZE: usize = 200;
 /// The most bytes one frame carries.
 pub const MAX_FRAGMENT_SIZE: usize = 1200;
 pub const ED25519_PUBLIC_KEY_LENGTH: usize = 32;
@@ -2966,9 +2966,9 @@ mod tests {
         };
         let sender = response.sender().unwrap();
         assert_eq!(sender.prefix(), "NSR1:");
-        assert_eq!(sender.fragment_size(), 600);
+        assert_eq!(sender.fragment_size(), 200);
         assert_eq!(sender.message_len(), 3320);
-        assert_eq!(sender.fragment_count(), 6);
+        assert_eq!(sender.fragment_count(), 17);
         assert!(sender.frame(0).starts_with("NSR1:"));
         let mut requests = Receiver::new();
         assert_eq!(requests.prefix(), "NS1:");

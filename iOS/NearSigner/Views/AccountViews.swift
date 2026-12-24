@@ -129,6 +129,19 @@ private struct AccountDetailContent: View {
                 Text("If this key controls an account with a NEAR name such as alice.near, add the name. The phone is offline, so it can't check it.")
             }
 
+            // The website asks for the account by this number, whatever its nickname here.
+            if wallet.kind == .recoveryPhrase, let number = account.index, number > 0 {
+                Section {
+                    LabeledContent {
+                        Text(verbatim: String(number))
+                    } label: {
+                        Label("Account number", systemImage: "number")
+                    }
+                } footer: {
+                    Text("To connect this account, choose \(account.isQuantumSafe ? "Quantum-safe" : "Classic") and account number \(String(number)) on the website, then scan its code.")
+                }
+            }
+
             if !suggestions.isEmpty {
                 Section {
                     // The whole row is the button: a small Use button alone is a hard target.

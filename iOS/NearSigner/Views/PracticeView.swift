@@ -1,7 +1,7 @@
 import NearSignerCore
 import SwiftUI
 
-/// A made-up request to answer, from the walkthrough: the approval screen's own parts, with
+/// A made-up request to answer, from How to connect: the approval screen's own parts, with
 /// nothing behind them. It never reaches the signer, no key is used, and nothing is recorded.
 /// The strip on top says so on every screen, so it can't be taken for a real request.
 struct PracticeView: View {

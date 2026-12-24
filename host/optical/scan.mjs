@@ -44,12 +44,13 @@ export function codeDetector() {
 
 /// jsQR over the pixels of `source`, scaled to at most `side` pixels on the long side, one size
 /// after another until a code reads. A 12-megapixel photo takes seconds at full size and reads as
-/// well around 1 000; a code small in the frame wants more; a video frame gets one quick pass.
+/// well around 1 000; a code small in the frame wants more; a video frame gets one pass, at the size
+/// `openCamera` asks for: the squares of a long answer's codes are too small at half of it.
 function decodeWithJsQR(source, { thorough = false } = {}) {
     const width = source.videoWidth ?? source.naturalWidth ?? source.width;
     const height = source.videoHeight ?? source.naturalHeight ?? source.height;
     if (!width || !height) return [];
-    const sides = thorough ? [1000, 1600, 640] : [640];
+    const sides = thorough ? [1000, 1600, 640] : [1280];
     const scales = [...new Set(sides.map((side) => Math.min(1, side / Math.max(width, height))))];
     const canvas = document.createElement("canvas");
     const context = canvas.getContext("2d", { willReadFrequently: true });
@@ -87,17 +88,27 @@ export async function codesInPhoto(file) {
     }
 }
 
+/// Asked of every camera. Left alone, browsers give 640 × 480, where a quantum-safe answer's codes
+/// often don't read. "ideal" never fails: a camera without the size gives its nearest.
+const CAMERA_SIZE = { width: { ideal: 1280 }, height: { ideal: 720 } };
+
 /// Opens the camera: the one facing away on a phone or tablet (the NEAR Signer phone is held in
-/// front of it), the one facing the user on a computer (the phone is held up to the screen). The
-/// error's message is for the screen: no camera, permission refused, or a host that gives the page
-/// no camera, as near-connect's sandbox does; a photo or typing is the way then.
-export async function openCamera() {
+/// front of it), the one facing the user on a computer (the phone is held up to the screen), or the
+/// one with `deviceId`. The error's message is for the screen: no camera, permission refused, or a
+/// host that gives the page no camera, as near-connect's sandbox does; a photo or typing is the way
+/// then.
+export async function openCamera(deviceId) {
     if (!navigator.mediaDevices?.getUserMedia) {
         throw new Error("This browser gives the page no camera. Read a photo of the code, or type it.");
     }
     try {
         return await navigator.mediaDevices.getUserMedia({
-            video: { facingMode: isTouchDevice() ? "environment" : "user" },
+            video: {
+                ...(deviceId
+                    ? { deviceId: { exact: deviceId } }
+                    : { facingMode: isTouchDevice() ? "environment" : "user" }),
+                ...CAMERA_SIZE,
+            },
         });
     } catch (error) {
         const why =
@@ -110,10 +121,10 @@ export async function openCamera() {
     }
 }
 
-/// Reads the codes in a playing video every `every` ms, calling `onCodes(texts, codes)` with each
-/// non-empty batch (the texts, and the codes with their corners), until the returned function is
-/// called.
-export function scanVideo(video, onCodes, every = 150) {
+/// Reads the codes in a playing video, resting `every` ms between looks (short: a loop's codes change
+/// several times a second), and calls `onCodes(texts, codes)` with each non-empty batch (the texts, and
+/// the codes with their corners), until the returned function is called.
+export function scanVideo(video, onCodes, every = 30) {
     let stopped = false;
     (async () => {
         const detect = await codeDetector();

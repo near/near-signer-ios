@@ -97,8 +97,10 @@ public struct OpticalResponse: Equatable, Sendable {
     /// The most characters one QR code holds (byte mode, error correction M, version 40): longer
     /// answers go as frames. The text still works pasted.
     public static let singleCodeLimit = 2331
-    /// Answer frames hold less than request frames: a phone screen read by a webcam.
-    public static let frameFragmentSize = 600
+    /// Answer frames hold less than request frames: a webcam reads a phone's screen poorly, and a
+    /// code with larger squares that reads the first time beats a denser one that takes several.
+    /// 200 bytes fill a QR code of version 9 (53 squares across) at error correction L.
+    public static let frameFragmentSize = 200
 
     public var sessionId: UInt32
     public var status: StatusWord

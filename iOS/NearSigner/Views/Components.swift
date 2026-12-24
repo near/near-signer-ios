@@ -209,6 +209,8 @@ struct HoldToApproveButton: View {
     /// Asked by the button that stands in for holding.
     let question: String
     let isEnabled: Bool
+    /// What follows, as on the plain Approve button: Face ID, Touch ID or the passcode.
+    var symbol: String?
     let approve: () -> Void
 
     private static let duration = 2.0
@@ -221,50 +223,56 @@ struct HoldToApproveButton: View {
     private var isHolding: Bool { isPressed && isEnabled }
 
     var body: some View {
-        Text(isHolding ? "Keep holding…" : "Hold to approve")
-            .font(.headline)
-            .foregroundStyle(Palette.criticalText)
-            .multilineTextAlignment(.center)
-            .padding(.horizontal, 16)
-            .padding(.vertical, 14)
-            .frame(maxWidth: .infinity)
-            .background {
-                // Not decoration: it says how much longer to hold, so it also runs under Reduce Motion.
-                Rectangle()
-                    .fill(Palette.criticalText.opacity(0.22))
-                    .scaleEffect(x: isFilling ? 1 : 0, anchor: .leading)
+        HStack(spacing: 8) {
+            if let symbol {
+                Image(systemName: symbol)
+                    .accessibilityHidden(true)
             }
-            .background(Color(uiColor: .secondarySystemGroupedBackground))
-            .clipShape(Capsule())
-            .overlay { Capsule().strokeBorder(Palette.criticalText, lineWidth: 2) }
-            .contentShape(Capsule())
-            .onGeometryChange(for: CGSize.self) { $0.size } action: { size = $0 }
-            .opacity(isEnabled ? 1 : 0.5)
-            .gesture(DragGesture(minimumDistance: 0).updating($isPressed) { value, pressed, _ in
-                // A finger that drifts a little off the edge still holds; one that slides away doesn't.
-                pressed = CGRect(origin: .zero, size: size).insetBy(dx: -20, dy: -20).contains(value.location)
-            })
-            .task(id: isHolding) {
-                guard isHolding else {
-                    withAnimation(.easeOut(duration: 0.2)) { isFilling = false }
-                    return
-                }
-                withAnimation(.linear(duration: HoldToApproveButton.duration)) { isFilling = true }
-                try? await Task.sleep(for: .seconds(HoldToApproveButton.duration))
-                if !Task.isCancelled { approve() }
+            Text(isHolding ? "Keep holding…" : "Hold to approve")
+        }
+        .font(.headline)
+        .foregroundStyle(Palette.criticalText)
+        .multilineTextAlignment(.center)
+        .padding(.horizontal, 16)
+        .padding(.vertical, 14)
+        .frame(maxWidth: .infinity)
+        .background {
+            // Not decoration: it says how much longer to hold, so it also runs under Reduce Motion.
+            Rectangle()
+                .fill(Palette.criticalText.opacity(0.22))
+                .scaleEffect(x: isFilling ? 1 : 0, anchor: .leading)
+        }
+        .background(Color(uiColor: .secondarySystemGroupedBackground))
+        .clipShape(Capsule())
+        .overlay { Capsule().strokeBorder(Palette.criticalText, lineWidth: 2) }
+        .contentShape(Capsule())
+        .onGeometryChange(for: CGSize.self) { $0.size } action: { size = $0 }
+        .opacity(isEnabled ? 1 : 0.5)
+        .gesture(DragGesture(minimumDistance: 0).updating($isPressed) { value, pressed, _ in
+            // A finger that drifts a little off the edge still holds; one that slides away doesn't.
+            pressed = CGRect(origin: .zero, size: size).insetBy(dx: -20, dy: -20).contains(value.location)
+        })
+        .task(id: isHolding) {
+            guard isHolding else {
+                withAnimation(.easeOut(duration: 0.2)) { isFilling = false }
+                return
             }
-            .sensoryFeedback(.impact(weight: .light), trigger: isHolding) { _, now in now }
-            .accessibilityRepresentation {
-                Button("Approve") { isAsking = true }
-                    .disabled(!isEnabled)
-                    .accessibilityHint("Asks you to confirm")
-            }
-            .alert("Approve this request?", isPresented: $isAsking) {
-                Button("Approve", role: .destructive) { if isEnabled { approve() } }
-                Button("Cancel", role: .cancel) {}
-            } message: {
-                Text(question)
-            }
+            withAnimation(.linear(duration: HoldToApproveButton.duration)) { isFilling = true }
+            try? await Task.sleep(for: .seconds(HoldToApproveButton.duration))
+            if !Task.isCancelled { approve() }
+        }
+        .sensoryFeedback(.impact(weight: .light), trigger: isHolding) { _, now in now }
+        .accessibilityRepresentation {
+            Button("Approve") { isAsking = true }
+                .disabled(!isEnabled)
+                .accessibilityHint("Asks you to confirm")
+        }
+        .alert("Approve this request?", isPresented: $isAsking) {
+            Button("Approve", role: .destructive) { if isEnabled { approve() } }
+            Button("Cancel", role: .cancel) {}
+        } message: {
+            Text(question)
+        }
     }
 }
 
@@ -877,10 +885,12 @@ struct QRCodeSheet: View {
 /// white margin around the code is at least four modules wide, as cameras expect.
 struct QRCodeView: View {
     let value: String
+    /// The error correction level. "L" makes larger squares: right for a loop, which comes round again.
+    var correction = "M"
     @Environment(\.displayScale) private var displayScale
 
     var body: some View {
-        if let code = QRCode.render(value) {
+        if let code = QRCode.render(value, correction: correction) {
             GeometryReader { geometry in
                 let layout = QRCode.layout(modules: code.modules,
                                            side: min(geometry.size.width, geometry.size.height),
@@ -906,15 +916,21 @@ struct QRCodeView: View {
     }
 }
 
-/// A loop of QR codes for a message too long for one: `sender`'s frames, eight a second, for as
-/// long as the view is up (a fountain code: the reader can start anywhere and miss some).
+/// A loop of QR codes for a message too long for one: `sender`'s frames, five a second, for as
+/// long as the view is up (a fountain code: the reader can start anywhere and miss some). It opens
+/// with the plain fragments, so a computer already watching has everything after one round.
 struct AnimatedCodeView: View {
     let sender: OpticalSender
+    @State private var start = Date()
+
+    /// Long enough for a webcam that slows down in a dim room to see every code whole.
+    private static let interval = 0.2
 
     var body: some View {
-        TimelineView(.periodic(from: .now, by: 0.125)) { context in
-            let tick = Int(context.date.timeIntervalSinceReferenceDate * 8)
-            QRCodeView(value: sender.frame(UInt32(tick % max(1, sender.fragmentCount * 64))).text)
+        TimelineView(.periodic(from: start, by: AnimatedCodeView.interval)) { context in
+            let tick = max(0, Int((context.date.timeIntervalSince(start) / AnimatedCodeView.interval).rounded()))
+            QRCodeView(value: sender.frame(UInt32(tick % max(1, sender.fragmentCount * 64))).text,
+                       correction: "L")
         }
         .accessibilityLabel("Animated QR code")
     }
@@ -939,13 +955,13 @@ enum QRCode {
         let modules: Int
     }
 
-    /// One for every code: making a context is slow, and an animated code draws eight a second.
+    /// One for every code: making a context is slow, and an animated code draws five a second.
     private static let context = CIContext()
 
-    static func render(_ string: String) -> Rendered? {
+    static func render(_ string: String, correction: String = "M") -> Rendered? {
         let filter = CIFilter.qrCodeGenerator()
         filter.message = Data(string.utf8)
-        filter.correctionLevel = "M"
+        filter.correctionLevel = correction
         guard let output = filter.outputImage,
               let cgImage = context.createCGImage(output, from: output.extent) else { return nil }
         return Rendered(image: UIImage(cgImage: cgImage), modules: cgImage.width)

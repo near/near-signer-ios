@@ -13774,12 +13774,13 @@ function codeDetector() {
 
 /// jsQR over the pixels of `source`, scaled to at most `side` pixels on the long side, one size
 /// after another until a code reads. A 12-megapixel photo takes seconds at full size and reads as
-/// well around 1 000; a code small in the frame wants more; a video frame gets one quick pass.
+/// well around 1 000; a code small in the frame wants more; a video frame gets one pass, at the size
+/// `openCamera` asks for: the squares of a long answer's codes are too small at half of it.
 function decodeWithJsQR(source, { thorough = false } = {}) {
     const width = source.videoWidth ?? source.naturalWidth ?? source.width;
     const height = source.videoHeight ?? source.naturalHeight ?? source.height;
     if (!width || !height) return [];
-    const sides = thorough ? [1000, 1600, 640] : [640];
+    const sides = thorough ? [1000, 1600, 640] : [1280];
     const scales = [...new Set(sides.map((side) => Math.min(1, side / Math.max(width, height))))];
     const canvas = document.createElement("canvas");
     const context = canvas.getContext("2d", { willReadFrequently: true });
@@ -13817,17 +13818,27 @@ async function codesInPhoto(file) {
     }
 }
 
+/// Asked of every camera. Left alone, browsers give 640 × 480, where a quantum-safe answer's codes
+/// often don't read. "ideal" never fails: a camera without the size gives its nearest.
+const CAMERA_SIZE = { width: { ideal: 1280 }, height: { ideal: 720 } };
+
 /// Opens the camera: the one facing away on a phone or tablet (the NEAR Signer phone is held in
-/// front of it), the one facing the user on a computer (the phone is held up to the screen). The
-/// error's message is for the screen: no camera, permission refused, or a host that gives the page
-/// no camera, as near-connect's sandbox does; a photo or typing is the way then.
-async function openCamera() {
+/// front of it), the one facing the user on a computer (the phone is held up to the screen), or the
+/// one with `deviceId`. The error's message is for the screen: no camera, permission refused, or a
+/// host that gives the page no camera, as near-connect's sandbox does; a photo or typing is the way
+/// then.
+async function openCamera(deviceId) {
     if (!navigator.mediaDevices?.getUserMedia) {
         throw new Error("This browser gives the page no camera. Read a photo of the code, or type it.");
     }
     try {
         return await navigator.mediaDevices.getUserMedia({
-            video: { facingMode: isTouchDevice() ? "environment" : "user" },
+            video: {
+                ...(deviceId
+                    ? { deviceId: { exact: deviceId } }
+                    : { facingMode: isTouchDevice() ? "environment" : "user" }),
+                ...CAMERA_SIZE,
+            },
         });
     } catch (error) {
         const why =
@@ -13840,10 +13851,10 @@ async function openCamera() {
     }
 }
 
-/// Reads the codes in a playing video every `every` ms, calling `onCodes(texts, codes)` with each
-/// non-empty batch (the texts, and the codes with their corners), until the returned function is
-/// called.
-function scanVideo(video, onCodes, every = 150) {
+/// Reads the codes in a playing video, resting `every` ms between looks (short: a loop's codes change
+/// several times a second), and calls `onCodes(texts, codes)` with each non-empty batch (the texts, and
+/// the codes with their corners), until the returned function is called.
+function scanVideo(video, onCodes, every = 30) {
     let stopped = false;
     (async () => {
         const detect = await codeDetector();
@@ -14277,6 +14288,13 @@ const STORAGE_KEY_TYPE = "near-signer-qr:keyType";
 /// "camera" or "bluetooth": the way the last request went, which the next one starts with.
 const STORAGE_TRANSPORT = "near-signer-qr:transport";
 const DEFAULT_PATH = "44'/397'/0'/0'/1'";
+/// Account N on the phone is the key at this path, in either tree.
+const accountPath = (number) => `44'/397'/0'/0'/${number}'`;
+/// N of an Account N path, null for any other path (or one that can't be read).
+function accountNumber(path) {
+    const match = /^(?:m\/)?44['hH]\/397['hH]\/0['hH]\/0['hH]\/([1-9]\d{0,9})['hH]$/.exec(path.trim());
+    return match && Number(match[1]) < 2 ** 31 ? Number(match[1]) : null;
+}
 /// A new connection's account type: quantum-safe, the recommended one.
 const DEFAULT_KEY_TYPE = "ml-dsa-65";
 const RPC_URLS = { mainnet: "https://free.rpc.fastnear.com", testnet: "https://test.rpc.fastnear.com" };
@@ -14401,6 +14419,14 @@ const STYLE = `<style>
   .choice-text { flex: 1; min-width: 0; }
   .account-choice .account-name { display: block; font-size: 13.5px; line-height: 1.35; }
   .account-choice:has(input:checked) { background: rgba(52, 199, 150, 0.08); }
+  .number-row { display: flex; align-items: center; gap: 12px; margin-top: 12px; padding: 10px 14px; background: var(--card); border-radius: 14px; }
+  .number-row > label { flex: 1; min-width: 0; font-weight: 600; }
+  .number-row .choice-line { font-weight: 400; }
+  .stepper { display: flex; align-items: center; gap: 4px; flex: none; }
+  .stepper button { width: 36px; height: 36px; padding: 0; border: 0; border-radius: 50%; background: var(--card-2); color: var(--text); font: inherit; font-size: 20px; line-height: 1; cursor: pointer; }
+  .stepper button:disabled { opacity: 0.4; cursor: default; }
+  .stepper button:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+  .stepper input { width: 64px; padding: 6px 4px; text-align: center; font-weight: 600; background: none; }
   #list { max-height: 228px; overflow-y: auto; }
   .choice-title { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; font-weight: 600; }
   .choice-line { display: block; margin-top: 2px; color: var(--muted); font-size: 13px; line-height: 1.4; }
@@ -15448,8 +15474,10 @@ const ACCOUNT_TYPES = [
 ];
 
 /// The connect screen: the account type, one card per type with a line under its name (real radio
-/// inputs, so the arrow keys move the choice), and the derivation path for people who need another
-/// key, the same path for either type. Resolves with `{ path, keyType }`, both stored.
+/// inputs, so the arrow keys move the choice), and the account's number on the phone. The number
+/// writes the derivation path, the same for either type, which people who need a key outside the
+/// numbered accounts edit under Advanced; the number is then empty ("Custom"). Resolves with
+/// `{ path, keyType }`, both stored.
 async function promptForConnection(currentPath, currentKeyType) {
     await window.selector.ui.showIframe();
     return new Promise((resolve, reject) => {
@@ -15467,22 +15495,60 @@ async function promptForConnection(currentPath, currentKeyType) {
         const $ = showScreen(`
             ${topbar()}
             ${header("Connect your phone", "Your phone keeps the keys. Choose the kind of account, then your phone shares its address with this site.")}
-            <p class="field-label" id="type-label">Which account?</p>
+            <p class="field-label" id="type-label">Kind of account</p>
             <div class="choices" role="radiogroup" aria-labelledby="type-label">
                 ${ACCOUNT_TYPES.map(choice).join("")}
             </div>
-            <details${currentPath !== DEFAULT_PATH ? " open" : ""}>
+            <div class="number-row">
+                <label for="number">Account number<span class="choice-line">3 for Account 3 on your phone</span></label>
+                <div class="stepper">
+                    <button id="number-down" type="button" aria-label="Previous account">\u2212</button>
+                    <input id="number" inputmode="numeric" autocomplete="off" placeholder="Custom" value="${accountNumber(currentPath) ?? ""}">
+                    <button id="number-up" type="button" aria-label="Next account">+</button>
+                </div>
+            </div>
+            <details${accountNumber(currentPath) === null ? " open" : ""}>
                 <summary>Advanced</summary>
                 <label class="field-label" for="path">Derivation path</label>
                 <input id="path" value="${escapeHtml(currentPath)}" autocomplete="off" spellcheck="false">
-                <p class="muted" style="margin:6px 0 0">Which of the phone's keys to use. Keep the default unless you know you need another.</p>
+                <p class="muted" style="margin:6px 0 0">Set by the account number. Change it only for a key at a custom path.</p>
             </details>
             <p class="error" id="error" aria-live="polite"></p>
             <div class="spacer"></div>
             <button class="btn" id="next" type="button">Continue</button>
         `);
+        const showSteps = () => {
+            $("number-down").disabled = accountNumber($("path").value) === 1;
+        };
+        const setNumber = (number) => {
+            $("number").value = number;
+            $("path").value = accountPath(number);
+            showSteps();
+        };
+        // From a custom path either button goes to Account 1.
+        $("number-down").addEventListener("click", () =>
+            setNumber(Math.max(1, (accountNumber($("path").value) ?? 2) - 1)),
+        );
+        $("number-up").addEventListener("click", () =>
+            setNumber(Math.min(2 ** 31 - 1, (accountNumber($("path").value) ?? 0) + 1)),
+        );
+        // What is typed goes into the path as it is: Continue refuses one that is no number.
+        $("number").addEventListener("input", () => {
+            $("path").value = accountPath($("number").value.trim());
+            showSteps();
+        });
+        $("path").addEventListener("input", () => {
+            $("number").value = accountNumber($("path").value) ?? "";
+            showSteps();
+        });
+        showSteps();
         $("next").addEventListener("click", () => {
             try {
+                // The number field, unless it is empty because the path is a custom one.
+                const standard = accountPath($("number").value.trim());
+                if ($("path").value === standard && accountNumber(standard) === null) {
+                    throw new Error("Enter the account's number from your phone, such as 1.");
+                }
                 pathBytes($("path").value);
                 $("error").textContent = "";
                 const keyType = document.querySelector('input[name="account-type"]:checked')?.value ?? DEFAULT_KEY_TYPE;
