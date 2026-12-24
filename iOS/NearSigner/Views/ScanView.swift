@@ -519,7 +519,7 @@ private struct ResponseView: View {
         .onChange(of: scenePhase, initial: true) { enter() }
         .sensoryFeedback(.success, trigger: landed)
         // Only for an answer: a code that just says "no" isn't worth lighting up the room.
-        .fullBrightness(response.status == .ok)
+        .webcamBrightness(response.status == .ok)
         .bottomActionBar {
             Button(action: done) {
                 Text("Done").frame(maxWidth: .infinity)
@@ -580,22 +580,28 @@ private struct SignedCheck: View {
 // MARK: - Brightness
 
 extension View {
-    /// Full screen brightness while this view is up and the app is in the foreground: a webcam
-    /// reads a bright code better, and the person can't see the screen dim while it faces away.
-    func fullBrightness(_ isOn: Bool) -> some View {
-        modifier(FullBrightness(isOn: isOn))
+    /// Sets the screen's brightness for a webcam while this view is up and the app is in the
+    /// foreground. The person can't see it: the screen faces away.
+    func webcamBrightness(_ isOn: Bool) -> some View {
+        modifier(WebcamBrightness(isOn: isOn))
     }
 }
 
-/// Raises the brightness of the screen the view is on, and puts the person's own setting back
-/// when the view goes or the app leaves the foreground.
-private struct FullBrightness: ViewModifier {
+/// Holds the brightness of the screen the view is on where a webcam reads it, and puts the person's
+/// own setting back when the view goes or the app leaves the foreground.
+private struct WebcamBrightness: ViewModifier {
     let isOn: Bool
     @Environment(\.scenePhase) private var scenePhase
     @State private var screen: UIScreen?
-    /// The person's brightness while it is raised; nil while it isn't.
+    /// The person's brightness while ours is set; nil while it isn't.
     @State private var saved: CGFloat?
-    @State private var ramp: Task<Void, Never>?
+    @State private var change: Task<Void, Never>?
+
+    /// A webcam exposes for the room and the face in it. At full brightness white spills over the
+    /// code's black squares until the phone fills the picture; about half suits a lit room.
+    private static let usual: CGFloat = 0.5
+    /// When that hasn't been read after a while, the room may be brighter or darker than most.
+    private static let others: [CGFloat] = [0.3, 1, usual]
 
     func body(content: Content) -> some View {
         content
@@ -603,32 +609,42 @@ private struct FullBrightness: ViewModifier {
             .background(ScreenReader { screen = $0 }
                 .allowsHitTesting(false)
                 .accessibilityHidden(true))
-            .onChange(of: screen) { raise() }
+            .onChange(of: screen) { start() }
             .onChange(of: scenePhase) { _, phase in
-                if phase == .active { raise() } else { restore() }
+                if phase == .active { start() } else { restore() }
             }
             .onDisappear { restore() }
     }
 
-    private func raise() {
+    private func start() {
         guard isOn, let screen, saved == nil, scenePhase == .active else { return }
-        let level = screen.brightness
-        saved = level
-        // Eased over half a second: a jump to full is a flash in the face in a dark room.
-        ramp = Task { @MainActor in
-            let steps = 30
-            for step in 1...steps {
-                try? await Task.sleep(for: .milliseconds(17))
-                guard !Task.isCancelled else { return }
-                let progress = CGFloat(step) / CGFloat(steps)
-                screen.brightness = level + (1 - level) * progress * progress
+        saved = screen.brightness
+        change = Task { @MainActor in
+            await ease(screen, to: WebcamBrightness.usual)
+            try? await Task.sleep(for: .seconds(6))
+            while !Task.isCancelled {
+                for level in WebcamBrightness.others {
+                    await ease(screen, to: level)
+                    try? await Task.sleep(for: .seconds(3))
+                }
             }
         }
     }
 
+    /// Over half a second: a jump is a flash in the face in a dark room.
+    private func ease(_ screen: UIScreen, to level: CGFloat) async {
+        let start = screen.brightness
+        let steps = 30
+        for step in 1...steps {
+            try? await Task.sleep(for: .milliseconds(17))
+            guard !Task.isCancelled else { return }
+            screen.brightness = start + (level - start) * CGFloat(step) / CGFloat(steps)
+        }
+    }
+
     private func restore() {
-        ramp?.cancel()
-        ramp = nil
+        change?.cancel()
+        change = nil
         guard let screen, let level = saved else { return }
         screen.brightness = level
         saved = nil

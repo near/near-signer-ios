@@ -83,8 +83,8 @@ The app is built for people who are not developers:
   The viewfinder closes in and turns green once a request is arriving, with its percentage; the
   answer opens with its code at once, under "Signed", whose check comes with a tap of the hand; a declined request says so calmly and still shows a code, so the computer's
   window closes instead of waiting. The answer screen ("Show the Computer") puts the code first,
-  on a white tile in dark mode too, raises the brightness over half a second (only for an answer) and keeps
-  the screen awake. A pinch or a double tap makes the code as wide as the screen. It closes with Done, never with a swipe, and the request's page in History can
+  on a white tile in dark mode too, sets the brightness for a webcam (only for an answer: about half, as full
+  washes the code out; other levels take turns if the screen is still up after six seconds) and keeps the screen awake. A pinch or a double tap makes the code as wide as the screen. It closes with Done, never with a swipe, and the request's page in History can
   show the same code again ("Show the code again"). A signature's code
   is large; when there is none, the code is smaller and the page says so ("Nothing was signed", with
   the reason). Approve fills with light during the second
@@ -679,7 +679,8 @@ near-connect's `window.selector.open` (the manifest's `allowsOpen`), and near-co
 answer the page reads back into the executor; on a phone or tablet the executor takes a photo in
 place instead, through the file chooser, which needs no permission. The browser reads the answer
 code with its `BarcodeDetector` where that knows QR codes (Chrome, Edge, Android) and with the
-vendored jsQR elsewhere (Safari, Firefox). A quantum-safe key's answer is a loop of `NSR1:`
+vendored jsQR elsewhere (Safari, Firefox), at several contrasts, since a webcam washes out a bright
+screen. A quantum-safe key's answer is a loop of `NSR1:`
 frames: the camera page and the browser demo collect them (the status counts, "Reading the
 answer: 2 of 12") and hand over the whole answer once; a photo holds one frame at best and is
 turned down (use the camera, or paste the text). The terminal CLI prints `ml-dsa-65:` keys with

@@ -13772,25 +13772,42 @@ function codeDetector() {
     return detectorPromise;
 }
 
+/// Where black starts, as a share of the picture's white, tried in turn until a code reads. A webcam
+/// exposes for the room, so a phone's bright screen is washed out: its black squares come out light,
+/// and only the top of the range tells them from white. 0 leaves the picture as it is.
+const BLACK_POINTS = [0.55, 0.8, 0.25, 0];
+/// The one that read last: the next picture is most likely lit the same.
+let blackPoint = BLACK_POINTS[0];
+/// Kept between looks: a new canvas for each is slow in Safari.
+let scratch = null;
+
 /// jsQR over the pixels of `source`, scaled to at most `side` pixels on the long side, one size
 /// after another until a code reads. A 12-megapixel photo takes seconds at full size and reads as
-/// well around 1 000; a code small in the frame wants more; a video frame gets one pass, at the size
-/// `openCamera` asks for: the squares of a long answer's codes are too small at half of it.
+/// well around 1 000; a code small in the frame wants more; a video frame gets one size, the one
+/// `openCamera` asks for: the squares of a long answer's codes are too small at less.
 function decodeWithJsQR(source, { thorough = false } = {}) {
     const width = source.videoWidth ?? source.naturalWidth ?? source.width;
     const height = source.videoHeight ?? source.naturalHeight ?? source.height;
     if (!width || !height) return [];
     const sides = thorough ? [1000, 1600, 640] : [1280];
     const scales = [...new Set(sides.map((side) => Math.min(1, side / Math.max(width, height))))];
-    const canvas = document.createElement("canvas");
-    const context = canvas.getContext("2d", { willReadFrequently: true });
+    scratch ??= document.createElement("canvas").getContext("2d", { willReadFrequently: true });
+    const { canvas } = scratch;
     for (const scale of scales) {
-        canvas.width = Math.round(width * scale);
-        canvas.height = Math.round(height * scale);
-        context.drawImage(source, 0, 0, canvas.width, canvas.height);
-        const image = context.getImageData(0, 0, canvas.width, canvas.height);
-        const code = globalThis.jsQR(image.data, image.width, image.height, { inversionAttempts: "attemptBoth" });
-        if (code?.data) {
+        const [w, h] = [Math.round(width * scale), Math.round(height * scale)];
+        if (canvas.width !== w) canvas.width = w;
+        if (canvas.height !== h) canvas.height = h;
+        scratch.drawImage(source, 0, 0, w, h);
+        const image = scratch.getImageData(0, 0, w, h);
+        const { darkest, white } = darkestChannel(image.data);
+        for (const share of [blackPoint, ...BLACK_POINTS.filter((other) => other !== blackPoint)]) {
+            stretch(darkest, white * share, white, image.data);
+            // The phone never shows a light code on a dark ground; a photo may be of anything.
+            const code = globalThis.jsQR(image.data, w, h, {
+                inversionAttempts: thorough ? "attemptBoth" : "dontInvert",
+            });
+            if (!code?.data) continue;
+            blackPoint = share;
             const { topLeftCorner, topRightCorner, bottomRightCorner, bottomLeftCorner } = code.location ?? {};
             const corners = [topLeftCorner, topRightCorner, bottomRightCorner, bottomLeftCorner];
             return [
@@ -13804,6 +13821,30 @@ function decodeWithJsQR(source, { thorough = false } = {}) {
         }
     }
     return [];
+}
+
+/// Each pixel's darkest channel, and the picture's white (the level only 1% of pixels pass). Where
+/// glare fills a black square, it fills one channel last, so that one still shows the square.
+function darkestChannel(rgba) {
+    const darkest = new Uint8Array(rgba.length / 4);
+    const histogram = new Uint32Array(256);
+    for (let i = 0; i < darkest.length; i++) {
+        const level = Math.min(rgba[4 * i], rgba[4 * i + 1], rgba[4 * i + 2]);
+        darkest[i] = level;
+        histogram[level] += 1;
+    }
+    let white = 255;
+    for (let above = histogram[255]; white > 1 && above < darkest.length / 100; above += histogram[white]) white -= 1;
+    return { darkest, white };
+}
+
+/// Writes `levels` to `rgba` as grays, with `black` and below at 0 and `white` and above at 255.
+function stretch(levels, black, white, rgba) {
+    const gain = 255 / (white - black);
+    for (let i = 0; i < levels.length; i++) {
+        // A clamped array: what falls outside 0 to 255 stops there.
+        rgba[4 * i] = rgba[4 * i + 1] = rgba[4 * i + 2] = (levels[i] - black) * gain;
+    }
 }
 
 /// The texts of the QR codes in a photo (a File or Blob from a file input).
