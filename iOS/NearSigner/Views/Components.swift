@@ -916,15 +916,15 @@ struct QRCodeView: View {
     }
 }
 
-/// A loop of QR codes for a message too long for one: `sender`'s frames, five a second, for as
+/// A loop of QR codes for a message too long for one: `sender`'s frames, ten a second, for as
 /// long as the view is up (a fountain code: the reader can start anywhere and miss some). It opens
 /// with the plain fragments, so a computer already watching has everything after one round.
 struct AnimatedCodeView: View {
     let sender: OpticalSender
     @State private var start = Date()
 
-    /// Long enough for a webcam that slows down in a dim room to see every code whole.
-    private static let interval = 0.2
+    /// Three pictures of a 30-a-second webcam for each code; a missed one comes round again.
+    private static let interval = 0.1
 
     var body: some View {
         TimelineView(.periodic(from: start, by: AnimatedCodeView.interval)) { context in
@@ -955,7 +955,7 @@ enum QRCode {
         let modules: Int
     }
 
-    /// One for every code: making a context is slow, and an animated code draws five a second.
+    /// One for every code: making a context is slow, and an animated code draws ten a second.
     private static let context = CIContext()
 
     static func render(_ string: String, correction: String = "M") -> Rendered? {

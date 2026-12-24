@@ -312,7 +312,7 @@ algorithm, and by the network).
 **Answer frames.** An answer whose text is longer than one QR code holds (2331 characters: any
 ML-DSA-65 key or signature) is shown as a loop of frames with the layout of the request frames,
 under the prefix `NSR1:` instead of `NS1:`, with the response bytes above as the message, a
-fragment size of 200 at error correction L (10 codes for a key and 17 for a signature, five a second:
+fragment size of 300 at error correction L (7 codes for a key and 12 for a signature, ten a second:
 fewer, larger squares than a request's, since a webcam reads a phone's screen poorly) and the request's session id. The computer collects them exactly as the phone
 collects a request, then reads the message as a response. The text form stays valid for any size
 and is what pasting carries (about 5 300 characters for a signature; a phone that is online pastes
@@ -681,7 +681,7 @@ place instead, through the file chooser, which needs no permission. The browser 
 code with its `BarcodeDetector` where that knows QR codes (Chrome, Edge, Android) and with the
 vendored jsQR elsewhere (Safari, Firefox). A quantum-safe key's answer is a loop of `NSR1:`
 frames: the camera page and the browser demo collect them (the status counts, "Reading the
-answer: 2 of 17") and hand over the whole answer once; a photo holds one frame at best and is
+answer: 2 of 12") and hand over the whole answer once; a photo holds one frame at best and is
 turned down (use the camera, or paste the text). The terminal CLI prints `ml-dsa-65:` keys with
 their `accountId` (the universal account), takes the pasted answer or a loop's frame texts line by
 line, and reports `verified: false` with a note for an ML-DSA-65 signature (Node's crypto has no

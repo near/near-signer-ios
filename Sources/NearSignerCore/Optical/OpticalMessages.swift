@@ -99,8 +99,9 @@ public struct OpticalResponse: Equatable, Sendable {
     public static let singleCodeLimit = 2331
     /// Answer frames hold less than request frames: a webcam reads a phone's screen poorly, and a
     /// code with larger squares that reads the first time beats a denser one that takes several.
-    /// 200 bytes fill a QR code of version 9 (53 squares across) at error correction L.
-    public static let frameFragmentSize = 200
+    /// Not smaller than this, though: every further code makes the loop longer. 300 bytes make a QR
+    /// code 65 squares across at error correction L.
+    public static let frameFragmentSize = 300
 
     public var sessionId: UInt32
     public var status: StatusWord
