@@ -827,7 +827,8 @@ terminal or a phone that can't keep up, or to try a faster one. The
 codes follow the window: a resize or a font change while they are up re-lays them out, and a change
 of height re-cuts the request (the phone starts over). The browser page and the near-connect
 executor pick the bytes per code from the width they have, about 4 pixels a module, keep a small
-request's code small, and the executor follows its width too. On the phone, tap **Scan Code** on the
+request's code small, and the executor follows its width too: near-connect's window gives it 500
+bytes a code, up to 10 KB/s, with the recipient and the buttons still in sight around the code. On the phone, tap **Scan Code** on the
 home screen and point the camera at them; the request appears, review it and tap **Approve**. The phone then
 shows one QR code with the signature: hold it up to the computer's camera if the tool offers one,
 or type or paste the letters shown under it at the prompt below the codes (case and spaces don't

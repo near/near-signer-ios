@@ -14343,6 +14343,8 @@ const ACCOUNT_APIS = { mainnet: "https://api.mainnet.fastnear.com", testnet: "ht
 const MAX_BLOCK_HEIGHT_INCREMENT = 900n; // about 15 minutes, for delegate actions
 
 const FPS = 20;
+/// A code wider than this, in pixels, gets the window to itself, and the steps under it go.
+const LARGE_CODE = 260;
 
 // MARK: - Screens
 
@@ -14388,13 +14390,31 @@ const STYLE = `<style>
   .subtitle { color: var(--muted); font-size: 14px; margin: 0; overflow-wrap: anywhere; }
   .account-id { display: block; margin-top: 2px; font-family: ui-monospace, "SF Mono", Menlo, monospace; font-size: 12.5px; color: var(--text); word-break: break-all; }
 
-  /* The request's codes: on white, as a phone's camera wants them. */
-  .code-wrap { width: 240px; max-width: 100%; margin: 12px auto 0; }
+  /* The request's codes: on white, as a phone's camera wants them. The wrap is as wide as the
+     window lets it: its width sets the bytes per code, and so the speed of a long request. */
+  .code-wrap { width: 100%; margin: 12px auto 0; }
   .code-card { background: #fff; border-radius: 16px; padding: 6px; width: 100%; margin: 0 auto; box-sizing: border-box; box-shadow: 0 8px 30px rgba(52, 199, 150, 0.12); animation: pop 0.6s var(--spring) both 0.08s; }
   @keyframes pop { from { opacity: 0; transform: scale(0.9); } }
   canvas { width: 100%; aspect-ratio: 1; display: block; border-radius: 10px; }
   .progress { color: var(--muted); font-size: 12px; margin: 6px 0 0; text-align: center; font-variant-numeric: tabular-nums; }
   .progress:empty { display: none; }
+
+  /* A large code (a long request) takes the window. The title moves up beside Cancel, and the bars
+     and the steps go, so that the button stays in sight in near-connect's 417 by 556 pixels. */
+  .panel:has(#show.large:not([hidden])) { padding-top: 12px; padding-bottom: 12px; }
+  .panel:has(#show.large:not([hidden])) .bars { display: none; }
+  .panel:has(#show.large:not([hidden])) .step { visibility: hidden; }
+  .panel:has(#show.large:not([hidden])) .topbar { position: relative; z-index: 1; }
+  .large .header { margin-top: -30px; }
+  .large .title { font-size: 18px; line-height: 30px; margin: 0 84px 4px 0; }
+  .large .code-wrap { margin-top: 8px; }
+  .large .code-card { padding: 0; }
+  .large .steps { display: none; }
+  .large .actions { display: flex; align-items: center; gap: 4px; margin-top: 10px; }
+  .large .actions > * { margin: 0; white-space: nowrap; }
+  .large .actions .btn { flex: 1; width: auto; font-size: 15px; padding: 12px 6px; }
+  .large .actions .btn-text { flex: none; font-size: 14px; }
+  .large .spacer { display: none; }
 
   /* What to do, as numbered lines. */
   .steps { list-style: none; margin: 14px 0 0; padding: 0; display: flex; flex-direction: column; gap: 10px; }
@@ -14773,8 +14793,10 @@ async function requestOverCamera({ kind, path, keyType, payload = new Uint8Array
                     <li><span class="n">${ICON_APPROVE}</span><span>Check the details there, then approve.</span></li>
                 </ol>
                 <div class="spacer"></div>
-                <button class="btn" id="continue" type="button">I approved it on my phone</button>
-                ${bleAvailable() ? `<button class="btn-text" id="bluetooth" type="button">Use Bluetooth instead</button>` : ""}
+                <div class="actions">
+                    <button class="btn" id="continue" type="button">I approved it on my phone</button>
+                    ${bleAvailable() ? `<button class="btn-text" id="bluetooth" type="button">Use Bluetooth instead</button>` : ""}
+                </div>
             </div>
             <div id="answer" hidden>
                 ${header("Show your phone to this computer", "Your phone shows a code now.")}
@@ -14843,11 +14865,17 @@ async function requestOverCamera({ kind, path, keyType, payload = new Uint8Array
                 start();
             }
             const modules = qrMatrix(sender.frame(0)).size;
-            card.style.width = `${sender.fragmentCount > 1 ? available : codeWidth(modules, available)}px`;
-            $("counter").textContent =
-                sender.fragmentCount > 1
-                    ? `${sender.fragmentCount} codes in a loop: the code keeps changing, that's normal.`
-                    : "";
+            const loop = sender.fragmentCount > 1;
+            const side = codeWidth(modules, available);
+            const large = loop || side > LARGE_CODE;
+            $("show").classList.toggle("large", large);
+            // Four pixels a module and no more: on a 2× screen each is then 8 whole pixels, sharp.
+            card.style.width = `${large ? Math.min(available, (modules + 8) * 4) : side}px`;
+            $("counter").textContent = loop
+                ? "Scan with NEAR Signer. The code keeps changing: that's normal."
+                : large
+                  ? "Scan this code with NEAR Signer, then approve there."
+                  : "";
         };
         let settle = null;
         const observer =
