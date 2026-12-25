@@ -518,8 +518,6 @@ private struct ResponseView: View {
         .background(Color(uiColor: .systemBackground))
         .onChange(of: scenePhase, initial: true) { enter() }
         .sensoryFeedback(.success, trigger: landed)
-        // Only for an answer: a code that just says "no" isn't worth lighting up the room.
-        .webcamBrightness(response.status == .ok)
         .bottomActionBar {
             Button(action: done) {
                 Text("Done").frame(maxWidth: .infinity)
@@ -574,105 +572,5 @@ private struct SignedCheck: View {
                 .opacity(isDrawn ? 1 : 0)
         }
         .frame(width: SignedCheck.size, height: SignedCheck.size)
-    }
-}
-
-// MARK: - Brightness
-
-extension View {
-    /// Sets the screen's brightness for a webcam while this view is up and the app is in the
-    /// foreground. The person can't see it: the screen faces away.
-    func webcamBrightness(_ isOn: Bool) -> some View {
-        modifier(WebcamBrightness(isOn: isOn))
-    }
-}
-
-/// Holds the brightness of the screen the view is on where a webcam reads it, and puts the person's
-/// own setting back when the view goes or the app leaves the foreground.
-private struct WebcamBrightness: ViewModifier {
-    let isOn: Bool
-    @Environment(\.scenePhase) private var scenePhase
-    @State private var screen: UIScreen?
-    /// The person's brightness while ours is set; nil while it isn't.
-    @State private var saved: CGFloat?
-    @State private var change: Task<Void, Never>?
-
-    /// A webcam exposes for the room and the face in it. At full brightness white spills over the
-    /// code's black squares until the phone fills the picture; about half suits a lit room.
-    private static let usual: CGFloat = 0.5
-    /// When that hasn't been read after a while, the room may be brighter or darker than most.
-    private static let others: [CGFloat] = [0.3, 1, usual]
-
-    func body(content: Content) -> some View {
-        content
-            // Kept once found: the view leaves its window before `onDisappear` restores.
-            .background(ScreenReader { screen = $0 }
-                .allowsHitTesting(false)
-                .accessibilityHidden(true))
-            .onChange(of: screen) { start() }
-            .onChange(of: scenePhase) { _, phase in
-                if phase == .active { start() } else { restore() }
-            }
-            .onDisappear { restore() }
-    }
-
-    private func start() {
-        guard isOn, let screen, saved == nil, scenePhase == .active else { return }
-        saved = screen.brightness
-        change = Task { @MainActor in
-            await ease(screen, to: WebcamBrightness.usual)
-            try? await Task.sleep(for: .seconds(6))
-            while !Task.isCancelled {
-                for level in WebcamBrightness.others {
-                    await ease(screen, to: level)
-                    try? await Task.sleep(for: .seconds(3))
-                }
-            }
-        }
-    }
-
-    /// Over half a second: a jump is a flash in the face in a dark room.
-    private func ease(_ screen: UIScreen, to level: CGFloat) async {
-        let start = screen.brightness
-        let steps = 30
-        for step in 1...steps {
-            try? await Task.sleep(for: .milliseconds(17))
-            guard !Task.isCancelled else { return }
-            screen.brightness = start + (level - start) * CGFloat(step) / CGFloat(steps)
-        }
-    }
-
-    private func restore() {
-        change?.cancel()
-        change = nil
-        guard let screen, let level = saved else { return }
-        screen.brightness = level
-        saved = nil
-    }
-}
-
-/// Reports the screen of the window scene the view is in, once it is in a window.
-private struct ScreenReader: UIViewRepresentable {
-    let found: (UIScreen) -> Void
-
-    func makeUIView(context _: Context) -> ReaderView {
-        let view = ReaderView()
-        view.found = found
-        return view
-    }
-
-    func updateUIView(_ view: ReaderView, context _: Context) {
-        view.found = found
-    }
-
-    final class ReaderView: UIView {
-        var found: ((UIScreen) -> Void)?
-
-        override func didMoveToWindow() {
-            super.didMoveToWindow()
-            guard let screen = window?.windowScene?.screen else { return }
-            // Outside the layout pass that called this, so the state change is safe.
-            Task { @MainActor [found] in found?(screen) }
-        }
     }
 }

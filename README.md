@@ -83,8 +83,7 @@ The app is built for people who are not developers:
   The viewfinder closes in and turns green once a request is arriving, with its percentage; the
   answer opens with its code at once, under "Signed", whose check comes with a tap of the hand; a declined request says so calmly and still shows a code, so the computer's
   window closes instead of waiting. The answer screen ("Show the Computer") puts the code first,
-  on a white tile in dark mode too, sets the brightness for a webcam (only for an answer: about half, as full
-  washes the code out; other levels take turns if the screen is still up after six seconds) and keeps the screen awake. A pinch or a double tap makes the code as wide as the screen. It closes with Done, never with a swipe, and the request's page in History can
+  on a white tile in dark mode too, and keeps the screen awake. The brightness stays as the phone has it. A pinch or a double tap makes the code as wide as the screen. It closes with Done, never with a swipe, and the request's page in History can
   show the same code again ("Show the code again"). A signature's code
   is large; when there is none, the code is smaller and the page says so ("Nothing was signed", with
   the reason). Approve fills with light during the second
