@@ -97,8 +97,10 @@ public struct Swap: Equatable, Sendable {
               paid.tokenId != got.tokenId, !paid.hasUntrustedIssuer, !got.hasUntrustedIssuer,
               let paidValue = paid.decimalValue, let gotValue = got.decimalValue,
               paidValue > 0, gotValue > 0 else { return nil }
-        // Priced in whichever token gives a number of at least one.
-        let (unit, price, perUnit) = gotValue >= paidValue ? (paid, got, gotValue / paidValue) : (got, paid, paidValue / gotValue)
+        // Priced in whichever token gives a number of at least one. With one symbol on both sides (USDC
+        // on two chains) the names can't show the direction, so it is always what one paid token gets.
+        let (unit, price, perUnit) = paid.symbol == got.symbol || gotValue >= paidValue
+            ? (paid, got, gotValue / paidValue) : (got, paid, paidValue / gotValue)
         var exact = perUnit
         var rounded = Decimal()
         NSDecimalRound(&rounded, &exact, 4, .plain)

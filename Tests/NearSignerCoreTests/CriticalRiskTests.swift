@@ -152,6 +152,12 @@ final class CriticalRiskTests: XCTestCase {
         XCTAssertEqual(Swap(give: [third], receive: [amount("100000000", "nep141:\(usdc)")], deadline: nil).rate, "1 wNEAR ≈ 3.3333 USDC")
         XCTAssertNil(Swap(give: [near], receive: [amount("5", "nep141:unknown.near")], deadline: nil).rate)
         XCTAssertNil(Swap(give: [near, near], receive: [dollars], deadline: nil).rate)
+        // One symbol on two chains: always what one paid token gets, so a loss never reads as a gain.
+        let paid = amount("100000000", "nep141:\(usdc)")
+        func onEthereum(_ raw: String) -> TokenAmount { amount(raw, "nep141:eth-0xa0b86991c6218b36c1d19d4a2e9eb0ce3606eb48.omft.near") }
+        XCTAssertEqual(Swap(give: [paid], receive: [onEthereum("50000000")], deadline: nil).rate, "1 USDC = 0.5 USDC")
+        XCTAssertEqual(Swap(give: [paid], receive: [onEthereum("99900000")], deadline: nil).rate, "1 USDC = 0.999 USDC")
+        XCTAssertEqual(Swap(give: [onEthereum("50000000")], receive: [paid], deadline: nil).rate, "1 USDC = 2 USDC")
     }
 
     func testDeadlinesAreReadStrictlyAndCountedDown() throws {

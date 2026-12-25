@@ -880,9 +880,10 @@ struct QRCodeSheet: View {
     }
 }
 
-/// QR code on a white tile, so it scans in dark mode too. It fills the largest square that fits.
-/// Every module is a whole number of pixels, so none comes out wider than its neighbors, and the
-/// white margin around the code is at least four modules wide, as cameras expect.
+/// QR code on a white tile, so it scans in dark mode too. The tile is the largest square that fits,
+/// whatever the code in it: the codes of a loop can differ in size, and the tile must not jump with
+/// them. Every module is a whole number of pixels, so none comes out wider than its neighbors, and
+/// the white margin around the code is at least four modules wide, as cameras expect.
 struct QRCodeView: View {
     let value: String
     /// The error correction level. "L" makes larger squares: right for a loop, which comes round again.
@@ -892,15 +893,13 @@ struct QRCodeView: View {
     var body: some View {
         if let code = QRCode.render(value, correction: correction) {
             GeometryReader { geometry in
-                let layout = QRCode.layout(modules: code.modules,
-                                           side: min(geometry.size.width, geometry.size.height),
-                                           displayScale: displayScale)
-                let side = layout.module * CGFloat(code.modules)
+                let tile = min(geometry.size.width, geometry.size.height)
+                let side = QRCode.moduleSize(modules: code.modules, tile: tile, displayScale: displayScale) * CGFloat(code.modules)
                 Image(uiImage: code.image)
                     .interpolation(.none)
                     .resizable()
                     .frame(width: side, height: side)
-                    .padding(layout.margin)
+                    .frame(width: tile, height: tile)
                     .background(Color.white, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
                     .frame(width: geometry.size.width, height: geometry.size.height)
             }
@@ -967,18 +966,17 @@ enum QRCode {
         return Rendered(image: UIImage(cgImage: cgImage), modules: cgImage.width)
     }
 
-    /// The size of a module in points (whole pixels) and the margin around the code, for a code
-    /// `modules` wide on a tile at most `side` points wide.
-    static func layout(modules: Int, side: CGFloat, displayScale: CGFloat) -> (module: CGFloat, margin: CGFloat) {
+    /// The size of a module in points (whole pixels) for a code `modules` wide on a tile `tile`
+    /// points wide: the largest that leaves the margin around the code.
+    static func moduleSize(modules: Int, tile: CGFloat, displayScale: CGFloat) -> CGFloat {
         let scale = max(1, displayScale)
         let count = CGFloat(max(1, modules))
-        var pixels = (side * scale / (count + CGFloat(2 * quietZone))).rounded(.down)
+        var pixels = (tile * scale / (count + CGFloat(2 * quietZone))).rounded(.down)
         // Small modules: four of them make less than the tile's margin, so the margin decides.
         if pixels * CGFloat(quietZone) < minimumMargin * scale {
-            pixels = ((side - 2 * minimumMargin) * scale / count).rounded(.down)
+            pixels = ((tile - 2 * minimumMargin) * scale / count).rounded(.down)
         }
-        let module = max(1, pixels) / scale
-        return (module, max(module * CGFloat(quietZone), minimumMargin))
+        return max(1, pixels) / scale
     }
 }
 

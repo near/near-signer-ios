@@ -101,8 +101,11 @@ struct ScanCover<Panel: View>: View {
             .updating($isDragging) { _, state, _ in state = true }
             .onChanged { value in
                 guard isScanning, distance > 0 else { return }
-                arrived = false
-                progress = min(1, max(0, 1 - value.translation.height / distance))
+                let position = min(1, max(0, 1 - value.translation.height / distance))
+                progress = position
+                // A finger that moves sideways or up leaves the screen fully open, and then nothing
+                // moves it afterwards that would say so.
+                arrived = position == 1
             }
             .onEnded { value in
                 guard isScanning, distance > 0 else { return }
