@@ -28,9 +28,15 @@ struct HomeView: View {
     @State private var finderFrame = CGRect.zero
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
 
-    /// On a small screen (an iPhone SE), in landscape and at the largest text sizes the camera's
-    /// panel is only its buttons, so the accounts keep most of the screen.
-    private var isPanelCompact: Bool { height < 700 || dynamicTypeSize.isAccessibilitySize }
+    /// The camera's panel says what to do until a computer's first request; after that it is only its
+    /// buttons, so the accounts and the requests keep most of the screen. A small screen (an iPhone
+    /// SE), landscape and the largest text sizes never have room for the words.
+    private var isPanelCompact: Bool {
+        model.hasReceivedRequest || height < 700 || dynamicTypeSize.isAccessibilitySize
+    }
+
+    /// How far above the camera's panel the list fades out.
+    private static let listFade: CGFloat = 24
 
     /// What was asked last, without the one the result row above already shows.
     private var recent: [HistoryRecord] {
@@ -152,8 +158,19 @@ struct HomeView: View {
                     .opacity(showsScanner && !reduceMotion ? 0 : 1)
                 }
                 .frame(maxWidth: .infinity)
-                // The page's own color down to the edge, so no line of the list shows around it.
-                .background(Color(uiColor: .systemGroupedBackground))
+                .padding(.top, HomeView.listFade)
+                // The page's own color down to the edge, so no line of the list shows around the panel.
+                // Above it the list fades out: cut off, half a row looks broken.
+                .background {
+                    let page = Color(uiColor: .systemGroupedBackground)
+                    VStack(spacing: 0) {
+                        LinearGradient(colors: [page.opacity(0), page], startPoint: .top, endPoint: .bottom)
+                            .frame(height: HomeView.listFade)
+                            .allowsHitTesting(false)
+                        page
+                    }
+                    .ignoresSafeArea(.container, edges: [.horizontal, .bottom])
+                }
             }
             .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { height = $0 }
             .navigationTitle(model.activeWallet?.name ?? "NEAR Signer")
@@ -414,8 +431,8 @@ struct ConnectionCard: View {
 
 // MARK: - Scan
 
-/// The camera's panel at the bottom of the home screen: a viewfinder with what to do on the
-/// computer in it, and one big button.
+/// The camera's panel at the bottom of the home screen: one big button and the way to the guide.
+/// Until it is compact, a viewfinder above them has what to do on the computer in it.
 struct ScanPanel: View {
     let isCompact: Bool
     /// Off in the copy on the scan screen, where the viewfinder travels by itself.
@@ -425,6 +442,7 @@ struct ScanPanel: View {
     var panelMoved: (CGRect) -> Void = { _ in }
     var finderMoved: (CGRect) -> Void = { _ in }
     let scan: () -> Void
+    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
 
     static let radius: CGFloat = 32
     /// The page's margin beside the panel, the same as beside the cards above it.
@@ -447,14 +465,26 @@ struct ScanPanel: View {
                             .opacity(showsFinder ? 1 : 0)
                     }
                     .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { finderMoved($0) }
+                    // It looks like a camera, so it opens one.
+                    .contentShape(Rectangle())
+                    .onTapGesture(perform: scan)
             }
             Button(action: scan) {
-                Text("Scan Code")
-                    .font(.headline)
-                    .foregroundStyle(Palette.onScanButton)
-                    .lineLimit(1)
-                    .minimumScaleFactor(0.6)
-                    .frame(maxWidth: .infinity)
+                HStack(spacing: 8) {
+                    // Otherwise the viewfinder above the button says it. At the largest text sizes
+                    // the words need the whole width.
+                    if isCompact, !dynamicTypeSize.isAccessibilitySize {
+                        Image(systemName: "qrcode.viewfinder")
+                            .imageScale(.large)
+                            .accessibilityHidden(true)
+                    }
+                    Text("Scan Code")
+                        .lineLimit(1)
+                        .minimumScaleFactor(0.6)
+                }
+                .font(.headline)
+                .foregroundStyle(Palette.onScanButton)
+                .frame(maxWidth: .infinity)
             }
             .buttonStyle(.borderedProminent)
             .buttonBorderShape(.capsule)

@@ -56,8 +56,10 @@ The app is built for people who are not developers:
   and all three stay put while the list scrolls. Under them are the last result, the accounts (NEAR name first, each marked Classic or
   Quantum-safe), while the security checklist is unfinished one row that says how many steps are
   left ("Finish securing your wallet · 2 steps left"), and the most recent requests, with See all. A panel with
-  the Scan Code button and How to connect stays at the bottom, in reach of the thumb; on small
-  screens and at the largest text sizes it is only the buttons. The scan screen grows out of that
+  the Scan Code button and How to connect stays at the bottom, in reach of the thumb, and the list
+  fades out above it. Until a computer's first request (an address that Ledger Mode shares by itself doesn't
+  count) it also says what to do on the computer, in a viewfinder that opens the camera when tapped;
+  small screens and the largest text sizes have only the buttons from the start. The scan screen grows out of that
   panel and goes back into it, also by dragging it down while it scans. Bluetooth is Ledger Mode, off until
   turned on in How to connect or Settings › Connection; only while it's on does the home screen
   show it, as one icon and one sentence with a button for the next step (allow access, how to

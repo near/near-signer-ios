@@ -114,6 +114,9 @@ final class AppModel {
     private(set) var unlocksWithPasscode: Bool
     /// The first wallet was just added: the home screen shows how to connect a computer.
     var showConnectIntro = false
+    /// A computer's request has reached this phone, so the home screen no longer says how to begin.
+    /// Kept for good, also when the history is deleted.
+    private(set) var hasReceivedRequest: Bool
 
     let registry: WalletRegistry
     let vault: SecureKeyVault
@@ -157,6 +160,7 @@ final class AppModel {
         autoSharePublicKeys = defaults.bool(forKey: "autoSharePublicKeys")
         appLockEnabled = defaults.bool(forKey: "appLock")
         unlocksWithPasscode = defaults.bool(forKey: "unlockWithPasscode")
+        hasReceivedRequest = defaults.bool(forKey: "hasReceivedRequest")
 
         let directory = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
         historyStore = HistoryStore(fileURL: directory.appendingPathComponent("signing-history.json"),
@@ -206,6 +210,7 @@ final class AppModel {
         autoSharePublicKeys = defaults.bool(forKey: "autoSharePublicKeys")
         appLockEnabled = defaults.bool(forKey: "appLock")
         unlocksWithPasscode = defaults.bool(forKey: "unlockWithPasscode")
+        hasReceivedRequest = defaults.bool(forKey: "hasReceivedRequest")
         appearance.apply()
         let autoShare = autoSharePublicKeys
         let signer = service!
@@ -768,8 +773,9 @@ final class AppModel {
             startReceiveWatchdog()
         case let .receiveEnded(id):
             if receiving?.id == id { endReceiving() }
-        case .requestStarted:
+        case let .requestStarted(request):
             endReceiving()
+            requestReceived(over: request.transport)
         case let .requestFinished(record):
             lastResult = record
             // Through the camera, the answer's own screen gives it as "Signed" lands.
@@ -784,6 +790,15 @@ final class AppModel {
 
     func reloadHistory() async {
         history = await historyStore.all()
+        // For a phone in use since before this was kept, and requests refused without being shown.
+        for record in history where !hasReceivedRequest { requestReceived(over: record.transport) }
+    }
+
+    /// A debug build's sample request doesn't come from a computer.
+    private func requestReceived(over transport: String) {
+        guard !hasReceivedRequest, transport != "Demo" else { return }
+        hasReceivedRequest = true
+        defaults.set(true, forKey: "hasReceivedRequest")
     }
 
     /// How long Undo stays. Much longer with VoiceOver or Switch Control, which take time to get to it.
@@ -913,6 +928,8 @@ final class AppModel {
         guard cameraTransfer == .processing else { return }
         switch result {
         case let .success(data):
+            // Connecting shares an address the phone already knows, unasked and left out of the history.
+            requestReceived(over: "Camera")
             cameraTransfer = .response(OpticalResponse(sessionId: sessionId, status: .ok, result: data))
         case let .failure(status):
             // Declined too: its code tells the computer, which then closes its window calmly

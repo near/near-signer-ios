@@ -39,7 +39,9 @@ struct ScanCover<Panel: View>: View {
             GrowingPanel(progress: progress, fades: reduceMotion, origin: origin, screen: screen,
                          space: geometry.frame(in: .global).origin, finder: finder, reticle: reticle, arrived: arrived,
                          panel: panel) {
-                ScanView(model: model, showsReticle: arrived || reduceMotion, reticleMoved: { reticle = $0 })
+                // With no viewfinder traveling to it, the scanner's own comes and goes with its picture.
+                ScanView(model: model, showsReticle: arrived || reduceMotion || finder == nil,
+                         reticleMoved: { reticle = $0 })
             }
             // Only the scanner goes back by hand. While the signer has the request, its approval
             // screen is the way to stop, and the answer closes with Done only: a swipe while
