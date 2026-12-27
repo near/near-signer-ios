@@ -265,12 +265,6 @@ public enum KeyMaterial: Equatable, Sendable {
         return try body(key)
     }
 
-    /// The ML-DSA-65 public key of a 32-byte seed ξ (tests, vectors).
-    public static func mlDsa65PublicKey(seed: Data) throws -> Data {
-        guard #available(iOS 26, macOS 26, watchOS 26, tvOS 26, visionOS 26, *) else { throw KeyError.mlDsaUnavailable }
-        return try withMLDSA65(seed: SecretBytes(seed)) { $0.publicKey.rawRepresentation }
-    }
-
     /// Checks an ML-DSA-65 signature over `digest`: tests and the simulator; a host verifies with
     /// its own library, the network with nearcore.
     public static func verifyMLDSA65(signature: Data, digest: Data, publicKey: Data) throws -> Bool {

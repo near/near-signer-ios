@@ -24,6 +24,7 @@ struct Options {
     var command = "serve"
     var opticalKind: OpticalRequest.Kind?
     var opticalPayload = Data()
+    var answerFrames = false
     var fragmentSize = 500
     var frameCount: Int?
     var sessionId: UInt32 = 0x4E53_0001
@@ -37,7 +38,7 @@ func usage() -> Never {
         usage: near-signer-sim [serve] [options]
                near-signer-sim history --history FILE
                near-signer-sim pubkey [--path m/44'/397'/0'/0'/1'] [key options]
-               near-signer-sim optical --auto-approve|--auto-reject [key options] < FRAMES
+               near-signer-sim optical --auto-approve|--auto-reject [--answer-frames] [key options] < FRAMES
                near-signer-sim optical-frames (--tx|--nep413|--nep366) BASE64 | --pubkey
                                               [--path ...] [--fragment-size N] [--frames N] [--session N]
                                               [--deflated FILE]
@@ -63,6 +64,8 @@ func usage() -> Never {
         optical: the camera transfer without a camera. Reads the text of one QR code per line
         from stdin (frames in any order, with gaps), signs the request it carries, and prints the
         text of the answer code. Decisions must be automatic, because stdin carries the frames.
+        --answer-frames prints an answer too long for one code (an ML-DSA-65 key or signature) as the
+        phone shows it: the NSR1: codes of its loop, three times round, one per line.
         optical-frames: the computer's side of it. Prints the first --frames (default 2 × K) codes of
         a request, one per line, to pipe into `optical` or to show as QR codes. --deflated FILE sends
         the payload compressed: FILE holds its raw DEFLATE (python3: zlib.compressobj(9, zlib.DEFLATED, -15)).
@@ -107,6 +110,7 @@ func parseOptions() -> (Options, BIP32Path) {
             options.opticalKind = args[index] == "--tx" ? .transaction : args[index] == "--nep413" ? .nep413 : .nep366
             options.opticalPayload = Data(base64Encoded: value()) ?? { print("bad base64"); usage() }()
         case "--pubkey": options.opticalKind = .publicKey
+        case "--answer-frames": options.answerFrames = true
         case "--fragment-size": options.fragmentSize = Int(value()) ?? { usage() }()
         case "--frames": options.frameCount = Int(value()) ?? { usage() }()
         case "--session": options.sessionId = UInt32(value()) ?? { usage() }()
@@ -380,7 +384,11 @@ case "optical":
             case let .failure(status): response = OpticalResponse(sessionId: sessionId, status: status, result: Data())
             }
             note("status \(response.status)")
-            print(response.text)
+            if options.answerFrames, !response.fitsOneCode, let loop = try? response.frames() {
+                for sequence in 0..<(3 * loop.fragmentCount) { print(loop.frame(UInt32(sequence)).text) }
+            } else {
+                print(response.text)
+            }
             blocking { try? await history.flush() }
             exit(0)
         }

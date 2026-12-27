@@ -18,7 +18,7 @@ changing behavior.
 - The computer side of the camera transfer (QR codes) is in two other repositories:
   near-connect-near-signer (JavaScript: the near-connect executor and its camera page, a terminal
   CLI, a browser page) and near-signer-connector-rs (Rust: the `near-signer-qr` crate for
-  near-cli-rs). The wire format is specified here, in README "Camera transfer"; the three
+  command-line tools). The wire format is specified here, in README "Camera transfer"; the three
   implementations must stay byte for byte compatible.
 
 ## Commands
@@ -27,7 +27,8 @@ changing behavior.
   executor). Needs Swift, python3 and Node.js.
 - After a change to the camera transfer, also run `scripts/test-sim.sh` in near-connect-near-signer
   and `scripts/test-interop.sh` in near-signer-connector-rs, with `NEAR_SIGNER_SIM` set to this
-  checkout's `.build/debug/near-signer-sim`. CI's `connectors` job runs both.
+  checkout's `.build/debug/near-signer-sim`. CI's `connectors` job runs both, so their names, the
+  simulator's options and its output are an interface: see README "Changing the format".
 - `scripts/format.sh` formats; `scripts/format.sh --check` is the CI gate (SwiftFormat 0.64.7,
   Ruff 0.17.6, Prettier 3.10.1, ShellCheck).
 - `scripts/regenerate-fixtures.sh`: rebuilds `Tests/NearSignerCoreTests/Fixtures.swift` and

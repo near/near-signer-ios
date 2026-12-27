@@ -149,7 +149,7 @@ The computer side of the camera transfer is in two repositories of its own:
 - [near-connect-near-signer](https://github.com/near/near-connect-near-signer): JavaScript. The
   near-connect executor and its camera page, a browser page and a terminal command.
 - [near-signer-connector-rs](https://github.com/near/near-signer-connector-rs): Rust. The
-  `near-signer-qr` crate, which near-cli-rs uses, and a command of the same name.
+  `near-signer-qr` crate, for command-line tools such as near-cli-rs, and a command of the same name.
 
 ## Protocol
 
@@ -321,6 +321,14 @@ fewer, larger squares than a request's, since a webcam reads a phone's screen po
 collects a request, then reads the message as a response. The text form stays valid for any size
 and is what pasting carries (about 5 300 characters for a signature; a phone that is online pastes
 it on a Mac through Universal Clipboard).
+
+**Changing the format.** This section is the specification; the Swift, JavaScript and Rust
+implementations follow it. Each of the three repositories tests every pull request against the
+`main` branches of the other two, so a change that breaks one fails before it is merged. Where
+possible, make a change in two steps that each pass: first every reader accepts the new form, then the
+senders use it. A change that can't be split needs a pull request in each repository, all reviewed
+before the first is merged: this one goes first, then near-connect-near-signer, then
+near-signer-connector-rs, and the checks between them fail until the last one is in.
 
 ## Security model
 
@@ -685,6 +693,9 @@ Each repository's whole test against the simulator is one script, which CI also 
 here: `scripts/test-sim.sh` in near-connect-near-signer (the camera transfer and the executor's
 Bluetooth transport) and `scripts/test-interop.sh` in near-signer-connector-rs (which also checks that
 the JavaScript and Rust codes are identical). `NEAR_SIGNER_SIM` tells them where the simulator is.
+Between them they cover every request (public key, transaction, message, delegate action) and both
+forms of the answer; `--answer-frames` makes the simulator print a long answer as the phone's loop of
+codes.
 
 ### 2. In Xcode with the iOS Simulator
 
@@ -794,7 +805,7 @@ executor, how to register it, and a test dapp to try it with.
 
 ### 4. Continuous integration and formatting
 
-GitHub Actions runs on every push to `main` or `master` and on every pull request
+GitHub Actions runs on every push to `main` and on every pull request
 (`.github/workflows/ci.yml`):
 
 | Job | What it does |

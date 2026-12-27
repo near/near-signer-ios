@@ -61,10 +61,6 @@ public struct BorshReader {
         try readBytes(1)[0]
     }
 
-    public mutating func readBool() throws -> Bool {
-        try readU8() != 0
-    }
-
     public mutating func readU32() throws -> UInt32 {
         UInt32(try readLittleEndian(4))
     }
@@ -144,8 +140,6 @@ public struct BorshWriter {
     public init() {}
 
     public mutating func writeU8(_ value: UInt8) { data.append(value) }
-
-    public mutating func writeBool(_ value: Bool) { data.append(value ? 1 : 0) }
 
     public mutating func writeU32(_ value: UInt32) { writeLittleEndian(UInt64(value), width: 4) }
 
